@@ -42,7 +42,8 @@ export const COUNTRY_NAMES_MAX = 12;
 const CLS_DEBRIS = 0, CLS_STAGE = 1, CLS_DEAD = 2, CLS_WORKING = 3, CLS_SATELLITE = 4, CLS_UNKNOWN = 5;
 export const isStarlink = (row) => !!row && row[2] === CLS_WORKING && /^STARLINK/i.test(String(row[1]));
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const fmtInt = (v) => Math.round(v).toLocaleString('en-US');
+/** A whole number as the panel prints it: no comma under 10,000 ("1527 working sats"; owner 2026-11-27, DECISIONS §113), a comma from 10,000 on ("11,185"). */
+const fmtInt = (v) => { const n = Math.round(v); return Math.abs(n) < 10000 ? String(n) : n.toLocaleString('en-US'); };
 
 /** "17 Nov 2026" (UTC) from an ISO string, or ''. */
 export function snapshotDate(iso) {
@@ -294,7 +295,7 @@ export function buildHeaviest(cat, hidden = []) {
     names.set(g.list[0][c.norad], n > 1 ? `${g.name} \u00d7 ${n}` : String(g.name));
   }
   return {
-    id: ID_HEAVY, title: 'Heaviest', count: heavy.length, header: `Heaviest \u00b7 ${fmtInt(heavy.length)} over 1,000 kg`, credit: creditLine(cat),
+    id: ID_HEAVY, title: 'Heaviest', count: heavy.length, header: `Heaviest \u00b7 ${fmtInt(heavy.length)} over ${fmtInt(HEAVY_KG)} kg`, credit: creditLine(cat),
     honesty: '', rows, norads, names, litCount: norads.size,
   };
 }

@@ -120,7 +120,8 @@ const CLS_DEAD = 2;
 const CLS_WORKING = 3;
 
 const fmt1 = (v) => (Math.round(v * 10) / 10).toString();
-const fmtInt = (v) => Math.round(v).toLocaleString('en-US');
+/** A whole number as the panel prints it: no comma under 10,000 ("1527"; owner 2026-11-27, DECISIONS §113), a comma from 10,000 on ("420,000"). */
+const fmtInt = (v) => { const n = Math.round(v); return Math.abs(n) < 10000 ? String(n) : n.toLocaleString('en-US'); };
 
 /** "17 Nov 2026" (UTC) from an ISO string, or '' */
 export function dateText(iso) {
@@ -198,8 +199,12 @@ const SL_YEAR_HOVER = 'Only satellites still flying today: the catalogue has non
 export const SKY_CLOCK_EDGE_PX = 0;
 export const SKY_CLOCK_H_PX = 70;
 export const SKY_CLOCK_OVERLAP_PX = 1;
-/** The panel's width, px: the same on the Mac and the iPad, floors 4 and 5 (Sky 34; the old panel was 284 px, then the box + 16 = 238 px). */
-export const SKY_PANEL_W_PX = 150;
+/**
+ * The panel's width, px: the same on the Mac and the iPad, floors 4 and 5 (Sky 34; the old panel was 284 px, then the box + 16 = 238 px, then 150).
+ * Sky 40 (owner 2026-11-27, DECISIONS §113: "a litle wider so "1527 working sats" and simlar fit on one line"): the longest country row,
+ * "987 no-status sats", is 132.7 px in B612 Mono 11 px (measured tmp/sky40/font.mjs) + 34 px of border and padding = 166.7 px.
+ */
+export const SKY_PANEL_W_PX = 170;
 /** The time buttons' element (MapClockSlider.MAP_CLOCK_SLIDER_ID; spelled here so the card does not import the control). */
 const CLOCK_ID = 'map-clock-slider';
 
