@@ -77,10 +77,12 @@ export const STARLINK_PLANS = Object.freeze([
     shells: null, bands: Object.freeze([{ loKm: 323, hiKm: 327.5 }, { loKm: 473, hiKm: 477.5 }].map(Object.freeze)),
   }),
   Object.freeze({
-    // "six orbits, ranging from 550 km to about 1,000 km"; the shells are not published, so one band. First one due by Nov 2033, 100,000 by Nov 2035, all by Nov 2040.
+    // "Starmind", FCC DA 26-1273 (25 Nov 2026, read 11-28, Sky 42): granted in part (backup radio only), the debris waiver for disposal above 600 km
+    // deferred. Para. 1 lists six nominal bands, 550-568 km 26-32°, 565-585 km 97.7°, 686-718 km 30°, 707-744 km 97.2°, 946-978 km 30°, 967-1,002 km
+    // 99.4°; they overlap in pairs, so three bands are drawn (their union). First satellite by 25 Nov 2033, 10 % by 2035, 50 % by 2038, all by 25 Nov 2040.
     id: 'datacentres', short: 'Data centres', title: 'Data centres in space', status: 'approved-conditional', date: '2026-11-25', count: 1000000,
-    source: 'https://arstechnica.com/space/2026/11/the-fcc-has-authorized-spacex-to-deploy-1-million-satellites/',
-    shells: null, bands: Object.freeze([{ loKm: 550, hiKm: 1000 }].map(Object.freeze)),
+    source: 'https://docs.fcc.gov/public/attachments/DA-26-1273A1.txt',   // FCC DA 26-1273
+    shells: null, bands: Object.freeze([{ loKm: 550, hiKm: 585 }, { loKm: 686, hiKm: 744 }, { loKm: 946, hiKm: 1002 }].map(Object.freeze)),
   }),
 ]);
 

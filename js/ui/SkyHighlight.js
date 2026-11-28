@@ -28,6 +28,9 @@ export const HL_RING_PX_GLASS = 20;
 /** A name box's height, CSS px (the hover label's 12 px text, 3 px padding), and the gap between a ring and its name. */
 export const NAME_BOX_H = 22;
 export const NAME_GAP = 6;
+/** Names of objects on one dot stack one above the other (Sky 42): the gap between two boxes of a stack, and a stack of m boxes' height. */
+export const STACK_GAP = 2;
+export const stackHeight = (m) => m * NAME_BOX_H + (m - 1) * STACK_GAP;
 /** The hover label's width rule (RealSkyLayer `_placeHover`): 14 px of padding and 7.5 px a character, at most 260. */
 export const nameWidthPx = (text) => Math.min(260, 14 + String(text).length * 7.5);
 
@@ -173,6 +176,8 @@ let rawX = new Float64Array(64), rawY = new Float64Array(64);
  * placing stops at `max`. No allocation: the results go into the arrays given. `o.snap` (device px per CSS px, default 1) is the grid the results (`outX`, `outY`) are rounded to; every test uses the smooth positions, so
  * a box edge does not step 1 px at a time against a moving ring, and two drawn boxes may touch by under 1 / snap px.
  * `o.keepOut` (the side panel) and `o.keepOut2` (the time buttons) are rectangles {x0, y0, x1, y1} a box never enters.
+ * `o.heights` (one per candidate, default `o.boxH` for all) gives a candidate its own box height, centred on its ring like any other: a stack of
+ * names on one dot (Sky 42) is one tall candidate, `wid` its widest name.
  * `o.side` (one per candidate), if given, gets SIDE_LEFT (1) for a placed name and -1 otherwise.
  * `o.hold` (one byte per candidate, 1 = shown last frame and appeared under HL_HOLD_MS ago) puts those names first in the cap: they are placed
  * in the order given before the rest, so a young name is not pushed out by a higher-priority one that turned up later, and a held name
@@ -182,12 +187,12 @@ let rawX = new Float64Array(64), rawY = new Float64Array(64);
  * @param {ArrayLike<number>} sx ring centres, CSS px (NaN = not visible, skipped)
  * @param {ArrayLike<number>} sy
  * @param {ArrayLike<number>} wid box widths, CSS px
- * @param {{max:number, boxH?:number, ringPx:number, gap?:number, vw:number, vh:number, keepOut?:({x0:number,y0:number,x1:number,y1:number}|null), keepOut2?:({x0:number,y0:number,x1:number,y1:number}|null), snap?:number, side?:Int8Array, hold?:Uint8Array}} o
+ * @param {{max:number, boxH?:number, heights?:ArrayLike<number>, ringPx:number, gap?:number, vw:number, vh:number, keepOut?:({x0:number,y0:number,x1:number,y1:number}|null), keepOut2?:({x0:number,y0:number,x1:number,y1:number}|null), snap?:number, side?:Int8Array, hold?:Uint8Array}} o
  * @param {Float32Array|number[]} outX box left @param {Float32Array|number[]} outY box top @param {Uint8Array|number[]} outOk 1 = placed
  * @returns {number} how many were placed
  */
 export function placeNames(n, sx, sy, wid, o, outX, outY, outOk) {
-  const h = o.boxH || NAME_BOX_H, gap = o.gap === undefined ? NAME_GAP : o.gap, r = o.ringPx / 2;
+  const h0 = o.boxH || NAME_BOX_H, hs = o.heights || null, gap = o.gap === undefined ? NAME_GAP : o.gap, r = o.ringPx / 2;
   const ko = o.keepOut || null, ko2 = o.keepOut2 || null, snap = o.snap > 0 ? o.snap : 1, side = o.side || null;
   if (rawX.length < n) { rawX = new Float64Array(n); rawY = new Float64Array(n); }   // grows only when the list is longer than ever before
   const hold = o.hold || null;
@@ -200,13 +205,13 @@ export function placeNames(n, sx, sy, wid, o, outX, outY, outOk) {
       if (side) side[i] = -1;
       const cx = sx[i], cy = sy[i];
       if (!(cx === cx) || !(cy === cy)) continue;
-      const w = wid[i];
+      const w = wid[i], h = hs ? hs[i] : h0;
       // a name shown less than the hold ago keeps its place even where it brushes another name or ring (owner 2026-11-24, §102 row 6)
       const held = hold !== null && hold[i] === 1;
       // the ring itself must not sit under a box already placed (every test below meets every box and ring placed so far, in either pass)
       let ringFree = true;
       for (let j = 0; j < n && ringFree && !held; j++) {
-        if (outOk[j] === 1 && boxesOverlap(cx - r, cy - r, o.ringPx, o.ringPx, rawX[j], rawY[j], wid[j], h)) ringFree = false;
+        if (outOk[j] === 1 && boxesOverlap(cx - r, cy - r, o.ringPx, o.ringPx, rawX[j], rawY[j], wid[j], hs ? hs[j] : h0)) ringFree = false;
       }
       if (!ringFree) continue;
       // the LEFT of the ring only, never another side: no spot there = the name is not shown (it does not jump to the other side)
@@ -219,7 +224,7 @@ export function placeNames(n, sx, sy, wid, o, outX, outY, outOk) {
       let free = true;
       for (let j = 0; j < n && free && !held; j++) {
         if (outOk[j] !== 1) continue;
-        if (boxesOverlap(bx, by, w, h, rawX[j], rawY[j], wid[j], h)) free = false;
+        if (boxesOverlap(bx, by, w, h, rawX[j], rawY[j], wid[j], hs ? hs[j] : h0)) free = false;
         else if (boxesOverlap(bx, by, w, h, sx[j] - r, sy[j] - r, o.ringPx, o.ringPx)) free = false;
       }
       if (!free) continue;

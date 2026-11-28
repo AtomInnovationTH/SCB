@@ -36,7 +36,7 @@ import { StorageKeys } from '../core/StorageKeys.js';
 import { LOOK_IDS, buildLook, ringTextureBytes, dotTextureBytes, lookFromSearch, installSkyLookHooks, measureClutter } from './SkyLook.js';
 import { devGlareB } from '../core/DevHost.js';
 import {
-  FADE_DEFAULT, NAMES_MAX, NAMES_MAX_GLASS, RING_CAP, HL_RING_PX, HL_RING_PX_GLASS, NAME_BOX_H, NAME_GAP, nameWidthPx, linearRgb, greyLinear, fadedHex,
+  FADE_DEFAULT, NAMES_MAX, NAMES_MAX_GLASS, RING_CAP, HL_RING_PX, HL_RING_PX_GLASS, NAME_BOX_H, NAME_GAP, STACK_GAP, stackHeight, nameWidthPx, linearRgb, greyLinear, fadedHex,
   maskOf, litIndexes, groupIndexOf, fillHighlightColours, rowColourInto, placeNames, sideOffset, smoothSpeed, readableNext,
 } from './SkyHighlight.js';
 
@@ -307,6 +307,9 @@ export class RealSkyLayer {
     this._hlPrev = new Float32Array(0); this._hlPrevOk = new Uint8Array(0); this._hlSpd = new Float32Array(0);
     this._hlReadable = new Uint8Array(0); this._hlHidAt = new Float64Array(0); this._hlPlSx = new Float32Array(0); this._hlPlSy = new Float32Array(0);
     this._hlSpdT = -1;                  // wall ms of the last speed sample (-1 = none: off the globe or just built)
+    // names of objects on one dot stack (Sky 42): each name's stack lead (-1 = not placeable this frame: off screen, behind Earth or too fast), its place in the stack, and per lead the member count, widest name and stack height
+    this._hlLead = new Int32Array(0); this._hlOrd = new Int32Array(0); this._hlStN = new Int32Array(0);
+    this._hlStW = new Float32Array(0); this._hlStH = new Float32Array(0); this._hlCx = new Float32Array(0); this._hlCy = new Float32Array(0);
     this._hlOff = { x: 0, y: 0 }; this._hlOff2 = { x: 0, y: 0 };
     this._hlRingSx = new Float32Array(RING_CAP); this._hlRingSy = new Float32Array(RING_CAP);
     this._hlLitBox = { n: 0, a: new Float32Array(4 * RING_CAP) };   // the name boxes and rings drawn this frame (x, y, w, h each), for the city names to keep clear of (`litBoxes`)
@@ -1680,6 +1683,8 @@ export class RealSkyLayer {
     this._hlPrev = new Float32Array(3 * nn); this._hlPrevOk = new Uint8Array(nn); this._hlSpd = new Float32Array(nn).fill(-1);
     this._hlReadable = new Uint8Array(nn).fill(1); this._hlHidAt = new Float64Array(nn); this._hlPlSx = new Float32Array(nn); this._hlPlSy = new Float32Array(nn);
     this._hlSpdT = -1;
+    this._hlLead = new Int32Array(nn).fill(-1); this._hlOrd = new Int32Array(nn); this._hlStN = new Int32Array(nn);
+    this._hlStW = new Float32Array(nn); this._hlStH = new Float32Array(nn).fill(NAME_BOX_H); this._hlCx = new Float32Array(nn); this._hlCy = new Float32Array(nn);
     for (let k = 0; k < nn; k++) this._hlWid[k] = nameWidthPx(text[k]);
     this._hlLitBox.n = 0;
     if (this._hlLitBox.a.length < 4 * (RING_CAP + 2 * nn)) this._hlLitBox.a = new Float32Array(4 * (RING_CAP + 2 * nn));
@@ -1802,17 +1807,21 @@ export class RealSkyLayer {
       // a name too fast to read is not placed (it neither takes a slot nor blocks another); its ring stays
       if (rd[k] === 1) { psx[k] = nsx[k]; psy[k] = nsy[k]; } else { psx[k] = NaN; psy[k] = NaN; }
     }
+    this._hlGroupNames(ringPx);
     let po = this._hlPlace;
     if (!po) po = this._hlPlace = { max: 0, boxH: NAME_BOX_H, ringPx: 0, vw: 0, vh: 0, keepOut: null, snap: 1, side: null };
     po.max = glass ? NAMES_MAX_GLASS : NAMES_MAX; po.ringPx = ringPx; po.vw = W; po.vh = H; po.keepOut = this._keepOut;
-    const snap = po.snap = this._snap(); po.side = this._hlSide;
+    const snap = po.snap = this._snap(); po.side = this._hlSide; po.heights = this._hlStH;
     // a name shown less than HL_HOLD_MS ago keeps its place in the cap (wall time, not sky time); only a readable name is held
     po.keepOut2 = this._clockKeepOut(now);   // the time buttons' box, read from the page (they move: top right today)
     for (let k = 0; k < nn; k++) hold[k] = rd[k] === 1 && since[k] >= 0 && now - since[k] < HL_HOLD_MS ? 1 : 0;
+    // a stack is held when any of its names is (a name shown alone keeps its place when another object arrives on its dot; Sky 42 review)
+    for (let k = 0; k < nn; k++) { const L = this._hlLead[k]; if (L >= 0 && L !== k && hold[k] === 1) hold[L] = 1; }
     po.hold = hold;
-    placeNames(nn, psx, psy, this._hlWid, po, this._hlBoxX, this._hlBoxY, this._hlBoxOk);
+    // each stack of names on one dot is ONE candidate (its lead's point, its widest name, its height); the other members are placed with it
+    placeNames(nn, this._hlCx, this._hlCy, this._hlStW, po, this._hlBoxX, this._hlBoxY, this._hlBoxOk);
     // rings
-    const lit = this._hlLit, all = lit.length <= RING_CAP;
+    const lit = this._hlLit, all = lit.length <= RING_CAP, lead = this._hlLead, ord = this._hlOrd;
     const rn = all ? lit.length : nn, rsx = all ? this._hlRingSx : nsx, rsy = all ? this._hlRingSy : nsy;
     if (all) {
       for (let k = 0; k < rn; k++) {
@@ -1821,16 +1830,19 @@ export class RealSkyLayer {
     }
     for (let k = 0; k < rn; k++) {
       const row = all ? lit[k] : this._hlNameRows[k];
-      const on = rsx[k] === rsx[k] && (all || this._hlBoxOk[k] === 1 || rd[k] !== 1);   // over the cap a ring follows its name; a too-fast name keeps its ring (the ring always shows)
+      const on = rsx[k] === rsx[k] && (all || (lead[k] >= 0 && this._hlBoxOk[lead[k]] === 1) || rd[k] !== 1);   // over the cap a ring follows its name (its stack's); a too-fast name keeps its ring (the ring always shows)
       this._hlRingAt(k, on, row, rsx[k], rsy[k], ringPx);
       if (on) this._hlLitPush(rsx[k] - ringPx / 2, rsy[k] - ringPx / 2, ringPx, ringPx);
     }
     for (let k = rn; k < this._hlRingShown.length; k++) this._hlRingAt(k, false, -1, NaN, NaN, ringPx);
     for (let k = 0; k < nn; k++) {
-      if (this._hlBoxOk[k] !== 1) { since[k] = -1; this._hlSlideSide[k] = -1; this._hlNameAt(k, false, 0, 0); continue; }
+      const L = lead[k];
+      if (L < 0 || this._hlBoxOk[L] !== 1) { since[k] = -1; this._hlSlideSide[k] = -1; this._hlNameAt(k, false, 0, 0); continue; }
       if (since[k] < 0) since[k] = now;
-      const x = this._hlBoxX[k], y = this._hlBoxY[k];
-      const s = this._hlSide[k], to = sideOffset(s, this._hlWid[k], NAME_BOX_H, ringPx, NAME_GAP, this._hlOff);
+      const stepY = ord[k] * (NAME_BOX_H + STACK_GAP);   // a member sits below the ones before it; its right edge is the lead's
+      const x = this._hlBoxX[L] + this._hlStW[L] - this._hlWid[k], y = this._hlBoxY[L] + stepY;
+      const s = this._hlSide[L], to = sideOffset(s, this._hlWid[k], this._hlStH[L], ringPx, NAME_GAP, this._hlOff);
+      to.y += stepY;
       if (this._hlSlideSide[k] < 0) {                    // just appeared: at its target, no slide (it fades in)
         this._hlSlideSide[k] = s; this._hlSlideT0[k] = -Infinity; this._hlDrawDx[k] = to.x; this._hlDrawDy[k] = to.y;
       } else if (this._hlSlideSide[k] !== s) {           // a new side: ease from wherever the box is drawn now
@@ -1842,11 +1854,33 @@ export class RealSkyLayer {
       const e = u * u * (3 - 2 * u), fx = this._hlFromDx[k], fy = this._hlFromDy[k];   // smoothstep
       const dx = fx + (to.x - fx) * e, dy = fy + (to.y - fy) * e;
       this._hlDrawDx[k] = dx; this._hlDrawDy[k] = dy;
-      const sx = Math.round((nsx[k] + dx) * snap) / snap, sy = Math.round((nsy[k] + dy) * snap) / snap;
+      const sx = Math.round((nsx[L] + dx) * snap) / snap, sy = Math.round((nsy[L] + dy) * snap) / snap;
       this._hlNameAt(k, true, sx, sy);
       this._hlLitPush(sx, sy, this._hlWid[k], NAME_BOX_H);
     }
     for (let k = nn; k < this._hlNameEls.length; k++) this._hlNameAt(k, false, 0, 0);   // boxes left over from a longer list
+  }
+
+  /**
+   * Group this frame's placeable names into stacks (Sky 42): names whose points lie within half a ring of an earlier stack's lead stack with it (the
+   * first in priority order is the lead); a name already stacked stays until it is more than a ring away, so a pair at the edge does not flicker.
+   * Fills `_hlLead` (the lead's index; -1 = not placeable), `_hlOrd` (place in the stack, 0 = top), and per lead `_hlStN` (members), `_hlStW`
+   * (widest name), `_hlStH` (stack height) and `_hlCx/_hlCy` (the candidate's point; NaN for a non-lead). No allocation.
+   */
+  _hlGroupNames(ringPx) {
+    const nn = this._hlNameRows.length, px = this._hlPlSx, py = this._hlPlSy, lead = this._hlLead, ord = this._hlOrd, stN = this._hlStN, stW = this._hlStW;
+    const stH = this._hlStH, wid = this._hlWid, cx = this._hlCx, cy = this._hlCy, join = ringPx / 2;
+    for (let k = 0; k < nn; k++) {
+      const old = lead[k];
+      lead[k] = -1; ord[k] = 0; stH[k] = NAME_BOX_H; stW[k] = wid[k]; cx[k] = NaN; cy[k] = NaN;
+      if (!(px[k] === px[k]) || !(py[k] === py[k])) continue;
+      let L = -1;
+      if (old >= 0 && old < k && lead[old] === old && Math.hypot(px[k] - px[old], py[k] - py[old]) <= ringPx) L = old;
+      else for (let j = 0; j < k; j++) if (lead[j] === j && Math.hypot(px[k] - px[j], py[k] - py[j]) < join) { L = j; break; }
+      if (L < 0) { lead[k] = k; stN[k] = 1; cx[k] = px[k]; cy[k] = py[k]; }
+      else { lead[k] = L; ord[k] = stN[L]++; if (wid[k] > stW[L]) stW[L] = wid[k]; }
+    }
+    for (let k = 0; k < nn; k++) if (lead[k] === k) stH[k] = stackHeight(stN[k]);
   }
 
   /** Adds one box (x, y, w, h; CSS px) to this frame's list of lit rings and name boxes (no allocation; silently full at capacity). */
