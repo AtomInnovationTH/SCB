@@ -37,10 +37,11 @@ export const CLASS_COLORS = ['#d8a050', '#e07f3a', '#c89070', '#6f8fa8', '#8a96a
  */
 export const LEGEND_LABELS = ['pieces', 'Rocket stages', 'dead', 'working', 'no status', 'unknown', 'Starlink'];
 /**
- * The order the kinds are drawn in, top to bottom, one column in three groups (Sky 32, DECISIONS §104 row 1): Satellites (working, Starlink, dead,
- * no report), Rocket stages, Debris (pieces, unknown). CLASS_NAMES, CLASS_COLORS and the data's class numbers keep their order.
+ * The order the kinds are drawn in, top to bottom, one column in four groups (Sky 32, DECISIONS §104 row 1; Sky 42, §114 row 2): Satellites (working, dead,
+ * no report), Starlink (its own row: a layer list opens under it), Rocket stages, Debris (pieces, unknown). CLASS_NAMES, CLASS_COLORS and the data's class
+ * numbers keep their order.
  */
-export const LEGEND_ORDER = Object.freeze([3, CLS_STARLINK, 2, 4, 1, 0, 5]);
+export const LEGEND_ORDER = Object.freeze([3, 2, 4, CLS_STARLINK, 1, 0, 5]);
 /**
  * What each box means, one plain sentence per kind (same order as CLASS_NAMES), true to how the catalogue sorts objects
  * (scripts/skyPack.mjs `classify`: Space-Track's object type, and CelesTrak's status letter for satellites). The hover text is this alone (Sky 34 F).
@@ -57,13 +58,15 @@ export const LEGEND_HINTS = Object.freeze([
   'Starlink: the working Starlink internet satellites',
 ]);
 /**
- * The three groups of the key (Sky 32, DECISIONS §104 row 1). `id` is a code name (the player sees `word`); `kinds` are CLASS_NAMES entries top to
- * bottom; the dot is the colour of a kind in it (coordinator's call: Satellites wears "working", Debris "debris", Rocket stages its own); `open`
- * groups have an arrow and rows under them, the Rocket stages row is one box. The hover line is `hint` alone (Sky 34 F).
+ * The four groups of the key (Sky 32, DECISIONS §104 row 1; Starlink made its own row by Sky 42, §114 row 2). `id` is a code name (the player sees `word`); `kinds`
+ * are CLASS_NAMES entries top to bottom; the dot is the colour of a kind in it (coordinator's call: Satellites wears "working", Debris "debris", Rocket stages
+ * its own); `open` groups have an arrow and rows under them (Starlink's rows are its layers, drawn by `_slKeyDraw`, not kinds), the Rocket stages row is one
+ * box. The hover line is `hint` alone (Sky 34 F; Starlink's adds a second line, the size of Starlink).
  */
 export const KEY_GROUPS = Object.freeze([
-  Object.freeze({ id: 'satellites', word: 'Satellites', kinds: Object.freeze(['working', 'starlink', 'dead', 'satellite']), color: CLASS_COLORS[3], open: true,
+  Object.freeze({ id: 'satellites', word: 'Satellites', kinds: Object.freeze(['working', 'dead', 'satellite']), color: CLASS_COLORS[3], open: true,
     hint: 'Satellites: machines built to do a job in orbit, working or not' }),
+  Object.freeze({ id: 'starlink', word: 'Starlink', kinds: Object.freeze(['starlink']), color: CLASS_COLORS[6], open: true, hint: LEGEND_HINTS[6] }),
   Object.freeze({ id: 'rocket stages', word: 'Rocket stages', kinds: Object.freeze(['rocket stage']), color: CLASS_COLORS[1], open: false, hint: LEGEND_HINTS[1] }),
   Object.freeze({ id: 'debris', word: 'Debris', kinds: Object.freeze(['debris', 'unknown']), color: CLASS_COLORS[0], open: true,
     hint: 'Debris: broken pieces and objects nobody has identified' }),
@@ -178,10 +181,9 @@ export const HL_LIST_ROW_PX = 18, HL_LIST_ROW_PX_GLASS = 44;
 export const HL_LIST_ROWS = 8, HL_LIST_ROWS_GLASS = 4;
 /** How often the list re-reads where its objects are (behind Earth or not), ms. */
 const HL_TICK_MS = 400;
-/** The Highlight menu's openers: a row that opens the rows of one group under it, indented. `group` = the items' `group` field. */
+/** The Highlight menu's openers: a row that opens the rows of one group under it, indented. `group` = the items' `group` field. Only "By mission" now: the Starlink layers live in the key (§114 row 2). */
 const HL_OPENERS = Object.freeze([
   Object.freeze({ group: 'families', id: 'real-sky-hl-families', word: 'By mission' }),
-  Object.freeze({ group: 'starlink', id: 'real-sky-hl-starlink', word: 'Starlink layers' }),
 ]);
 /** Play steps the "Launched by" year this often, ms (Sky 37 M task 6). */
 const SL_PLAY_MS = 1200;
@@ -266,6 +268,27 @@ export function skyPanelDodgePx(doc = typeof document !== 'undefined' ? document
 
 /** The look of the Highlight menu's buttons (the row, the three items, "Off"). */
 const HL_BTN_CSS = 'border:1px solid rgba(160,180,220,0.35);border-radius:4px;cursor:pointer;color:#e8eefc;background:rgba(40,60,100,0.35);touch-action:manipulation;font-size:11px;user-select:none;-webkit-user-select:none';
+/** The picked row's look (owner 2026-11-28, DECISIONS §114 row 3): a fuller background and a brighter border than HL_BTN_CSS, no tick before the name. Appended after HL_BTN_CSS, so it wins. */
+const HL_LIT_CSS = 'border-color:rgba(190,210,255,0.9);background:rgba(90,130,210,0.55)';
+
+/**
+ * The key's tick box (12 px) and its mark (owner 2026-11-28, DECISIONS §114 row 3: "the check mark visual overlaps with check mark box"). The tick is a SHAPE inside
+ * the box, never text: a check is a child span with a right and a bottom border turned 45 degrees, the dash of a half-ticked group a short bar, both centred in the
+ * 10 px inside the border. The box carries `data-tick` = 'on' | 'off' | 'dash'.
+ */
+const TICK_BOX_CSS = 'flex:none;position:relative;display:inline-block;width:12px;height:12px;box-sizing:border-box;border:1px solid #9fb0d0;border-radius:2px';
+const TICK_MARK_CSS = 'position:absolute;left:50%;top:50%;display:none;box-sizing:border-box;pointer-events:none';
+const TICK_COLOR = '#e8eefc';
+/** Draw a tick box's mark. @param {HTMLElement} box the tick box (its first child is the mark) @param {'on'|'off'|'dash'} st */
+export function setTickShape(box, st) {
+  if (!box) return;
+  box.setAttribute('data-tick', st);
+  const m = box.children && box.children[0];
+  if (!m) return;
+  if (st === 'on') m.style.cssText = `${TICK_MARK_CSS};display:block;width:4px;height:7px;margin:-4px 0 0 -2px;border:solid ${TICK_COLOR};border-width:0 2px 2px 0;transform:rotate(45deg)`;
+  else if (st === 'dash') m.style.cssText = `${TICK_MARK_CSS};display:block;width:6px;height:2px;margin:-1px 0 0 -3px;background:${TICK_COLOR}`;
+  else m.style.cssText = TICK_MARK_CSS;
+}
 
 const PANEL_CSS = [
   'position:fixed', 'right:0', 'overflow:auto', `width:${SKY_PANEL_W_PX}px`, 'z-index:36', 'display:none', 'pointer-events:auto',
@@ -279,7 +302,7 @@ export class RealSkyCard {
    * @param {object} [deps]
    * @param {Document} [deps.document]
    * @param {function} [deps.isGlass] () => touch device (bigger controls)
-   * @param {function} [deps.getFlag] () => the menu language's flag code ('USA', 'THA' ...): "Selected country" in the Highlight menu (the country it starts on until the player picks one; main.js passes the settings' language)
+   * @param {function} [deps.getFlag] () => the menu language's flag code ('USA', 'THA' ...): "Country" in the Highlight menu (the country it starts on until the player picks one; main.js passes the settings' language)
    * @param {function} [deps.onLanguage] (fn) => unsubscribe: fn runs when the menu language changes
    * @param {function} [deps.now] () => monotonic ms
    * @param {string} [deps.defaultHighlight] the Highlight menu item that is on when the globe opens (main.js: Famous; owner 2026-11-24); none without it
@@ -294,9 +317,9 @@ export class RealSkyCard {
     this._now = typeof deps.now === 'function' ? deps.now : () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
     this._layer = null;                             // the RealSkyLayer, through attachLayer (the Highlight menu calls it)
     this._hlView = 'closed';                        // the Highlight menu: 'closed' (one row) | 'menu' (the three items) | 'list' (an item is on)
-    this._hlExtras = { stages: false, debris: false };   // Selected country: "+ stages" / "+ debris" lit too
-    this._hlFamDead = null;                         // the id of the family whose "+ dead" is on (Sky 33: per family item, kept here, not in _hlExtras which is Selected country's)
-    this._hlOpen = { families: false, starlink: false };   // which openers ("By mission", "Starlink layers") are open (not saved)
+    this._hlExtras = { stages: false, debris: false };   // Country: the "Also light" Stages / Debris buttons
+    this._hlFamDead = null;                         // the id of the family whose "Also light" Dead button is on (Sky 33: per family item, kept here, not in _hlExtras which is Country's)
+    this._hlOpen = { families: false };   // which openers ("By mission") are open (not saved)
     this._starlinkRims = typeof deps.starlinkRims === 'function' ? deps.starlinkRims : null;
     this._reducedMotion = typeof deps.reducedMotion === 'function' ? deps.reducedMotion : () => { try { return typeof matchMedia === 'function' && !!matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (_) { return false; } };
     this._timers = deps.timers && typeof deps.timers.set === 'function' && typeof deps.timers.clear === 'function' ? deps.timers : { set: (fn, ms) => setInterval(fn, ms), clear: (id) => clearInterval(id) };
@@ -330,7 +353,7 @@ export class RealSkyCard {
     this._hasMilitary = null;              // () => the data carries the military flag (false: the row stays out)
     this._storage = deps.storage !== undefined ? deps.storage : (() => { try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch (_) { return null; } })();
     this._open = new Set();               // the key groups that are open (ids from KEY_GROUPS); saved
-    this._hlCountry = null;               // the country picked in the Selected country dropdown (a flag code); saved, null = no pick yet (the language's country, else USA)
+    this._hlCountry = null;               // the country picked in the Country dropdown (a flag code); saved, null = no pick yet (the language's country, else USA)
     try { const c = this._storage ? this._storage.getItem(StorageKeys.REAL_SKY_COUNTRY) : null; if (typeof c === 'string' && c) this._hlCountry = c; } catch (_) { /* not saved */ }
     this._hlLitHidden = '';               // the hidden kinds Heaviest was last lit with (a tick that differs rebuilds it)
     this._loadOpen();
@@ -419,8 +442,9 @@ export class RealSkyCard {
   }
 
   /**
-   * The boxes `-` and `+` count on the globe, top to bottom (Sky 32, DECISIONS §104 row 4): the three groups (a group is ONE box, open or closed),
-   * then "reach" when its switch is wired. The "military" mark is not one of them.
+   * The boxes `-` and `+` count on the globe, top to bottom (Sky 32, DECISIONS §104 row 4; Sky 42 §114 row 2): the four groups (a group is ONE box, open or
+   * closed; Starlink is one more, so five presses from the bottom: range, Debris, Rocket stages, Starlink, Satellites), then "reach" when its switch is wired.
+   * The "military" mark is not one of them.
    */
   keyBoxes() {
     if (!this._els.legendItems) return [];
@@ -459,6 +483,8 @@ export class RealSkyCard {
       this._memory.delete(id);
     }
     for (const n of kinds) if (this._hidden(n) === want.has(n)) this._onToggleKind(n);   // flips each kind that is not as wanted
+    // Starlink's box shows or hides every Starlink dot (§114 row 2, call f): unticking it while a Starlink layer is lit turns that layer off, so no lit Starlink dot is ever drawn with its box unticked
+    if (id === 'starlink' && !on && this._slLitId()) this._hlOff();
     this._renderLegend();
   }
 
@@ -570,14 +596,16 @@ export class RealSkyCard {
     const body = el('div', 'margin-top:3px');
     card.append(head, body);
 
-    // The colour key is also the show/hide switch (owner 2026-11-18, DECISIONS §75 row 4), in ONE column of three groups (Sky 32, owner 2026-11-24,
-    // DECISIONS §104 row 1): Satellites (working, Starlink, dead, no report, military), Rocket stages, Debris (pieces, unknown), then "reach". A group row
+    // The colour key is also the show/hide switch (owner 2026-11-18, DECISIONS §75 row 4), in ONE column of four groups (Sky 32, owner 2026-11-24,
+    // DECISIONS §104 row 1; Starlink its own row, Sky 42 §114 row 2): Satellites (working, dead, no report, military), Starlink (its layers under it),
+    // Rocket stages, Debris (pieces, unknown), then "reach". A group row
     // has a tick box (its own tap target), a dot, its word and an open/close arrow; the word and the arrow open it, the box ticks all its kinds. Rows
     // under an open group are indented. 44 px tall rows on glass, 22 px with a mouse (_renderLegend sets the height).
     const legend = el('div', 'margin-top:7px;display:grid;grid-template-columns:1fr;gap:2px 4px;font-size:10px;letter-spacing:0;color:#aebbd6');
     legend.id = 'real-sky-key';
     const ROW_CSS = 'display:flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer;box-sizing:border-box;min-height:22px;padding:0 3px;border-radius:4px;touch-action:manipulation';
-    const BOX_CSS = 'flex:none;display:inline-block;width:12px;height:12px;box-sizing:border-box;border:1px solid #9fb0d0;border-radius:2px;line-height:10px;text-align:center;font-size:10px;color:#e8eefc';
+    const BOX_CSS = TICK_BOX_CSS;
+    const tickBox = () => { const b = el('span', BOX_CSS); b.append(el('span', TICK_MARK_CSS)); b.setAttribute('data-tick', 'off'); return b; };
     const dotCss = (c) => `flex:none;display:inline-block;width:7px;height:7px;border-radius:50%;background:${c}`;
     const legendItems = new Array(CLASS_NAMES.length);   // legendItems[i] is class i's row (the Rocket stages group row for the stage class)
     // A click (mouse or finger) must not leave keyboard focus on a row, or Space (floor 4's approach command) would go to it instead of the game.
@@ -593,7 +621,7 @@ export class RealSkyCard {
       item.setAttribute('role', 'checkbox');
       item.setAttribute('tabindex', '0');
       item.setAttribute('aria-label', LEGEND_LABELS[i]);
-      item.append(el('span', BOX_CSS), el('span', `flex:none;display:inline-block;width:7px;height:7px;border-radius:50%;background:${CLASS_COLORS[i]}`), el('span', null, LEGEND_LABELS[i]));
+      item.append(tickBox(), el('span', `flex:none;display:inline-block;width:7px;height:7px;border-radius:50%;background:${CLASS_COLORS[i]}`), el('span', null, LEGEND_LABELS[i]));
       wire(item, () => { if (this._onToggleKind) this._onToggleKind(n); this._renderLegend(); });
       legendItems[i] = item;
       return item;
@@ -605,16 +633,17 @@ export class RealSkyCard {
     milItem.setAttribute('role', 'checkbox');
     milItem.setAttribute('tabindex', '0');
     milItem.setAttribute('aria-label', MIL_NAME);
-    milItem.append(el('span', BOX_CSS),
+    milItem.append(tickBox(),
       el('span', `flex:none;display:inline-block;width:9px;height:9px;box-sizing:border-box;border:1px solid ${MIL_COLOR};border-radius:50%;margin:-1px`),
       el('span', null, MIL_NAME));
     wire(milItem, () => { if (this._onToggleMilitary) this._onToggleMilitary(); this._renderLegend(); });
     const groupEls = {};
+    let slBox = null, slRows = null;
     for (const g of KEY_GROUPS) {
       const row = el('div', ROW_CSS);
       row.setAttribute('aria-label', g.word);
       const boxWrap = el('span', 'flex:none;display:flex;align-items:center;justify-content:center;align-self:stretch;width:12px');
-      const box = el('span', BOX_CSS);
+      const box = tickBox();
       boxWrap.append(box);
       const arrow = el('span', 'flex:none;margin-left:auto;padding:0 4px;color:#9fb0d0;font-size:11px;line-height:1', '\u25b8');
       const kids = [];
@@ -632,7 +661,16 @@ export class RealSkyCard {
         // the box ticks the group; a dash (some kinds ticked) ticks all (setGroupTicked)
         wire(boxWrap, () => this.setGroupTicked(g.id, this.groupState(g.id) !== 'on'));
         legend.append(row);
-        for (const n of g.kinds) { const kr = kindRow(CLASS_NAMES.indexOf(n)); kids.push(kr); legend.append(kr); }
+        if (g.id === 'starlink') {
+          // Starlink is one box with its layers under it (§114 row 2): no kind row; the group row IS the kind's row, and ONE container right after it holds the
+          // layer buttons, Planned's filings, the "Launched by" year and Play (`_slKeyDraw` fills it; the year row is moved in once the menu's DOM is built)
+          legendItems[CLASS_NAMES.indexOf('starlink')] = row;
+          slBox = el('div', 'display:none;margin:0 0 0 18px');
+          slBox.id = 'real-sky-key-starlink';
+          slRows = el('div', '');
+          slBox.append(slRows);
+          legend.append(slBox);
+        } else for (const n of g.kinds) { const kr = kindRow(CLASS_NAMES.indexOf(n)); kids.push(kr); legend.append(kr); }
         if (g.id === 'satellites') { kids.push(milItem); legend.append(milItem); }
       } else {
         row.title = g.hint;
@@ -654,7 +692,7 @@ export class RealSkyCard {
     reachItem.setAttribute('tabindex', '0');
     reachItem.setAttribute('aria-label', REACH_NAME);
     reachItem.append(
-      el('span', 'flex:none;display:inline-block;width:12px;height:12px;box-sizing:border-box;border:1px solid #9fb0d0;border-radius:2px;line-height:10px;text-align:center;font-size:10px;color:#e8eefc'),
+      tickBox(),
       el('span', `flex:none;display:inline-block;width:7px;height:7px;border-radius:50%;background:${REACH_COLOR}`),
       el('span', null, REACH_NAME));
     const toggleReach = () => { const sw = this._reachSwitch; if (sw) sw.setOn(!sw.isOn()); this._renderLegend(); };
@@ -674,12 +712,13 @@ export class RealSkyCard {
     const fail = el('div', 'display:none;margin-top:7px;color:#ffb06b', 'The sky data could not be loaded.');
     fail.id = 'real-sky-load-failed';
     const hl = this._hlBuildDom(el);
+    if (slBox) slBox.append(hl.years);   // the "Launched by" row and Play live under the Starlink row of the key, same ids (§114 row 2)
 
     root.append(input, msg, fail, hl.wrap, card, legend);
     d.body.appendChild(root);
     // A size change the render calls do not see (a late font) moves the panel's bottom too.
     if (typeof ResizeObserver !== 'undefined') { try { this._ro = new ResizeObserver(() => this._syncDodge()); this._ro.observe(root); } catch (_) { this._ro = null; } }
-    Object.assign(this._els, { root, input, msg, card, titleEl: title, nameEl, dot, body, credit, legend, legendItems, groupEls, milItem, reachItem, fail, hl });
+    Object.assign(this._els, { root, input, msg, card, titleEl: title, nameEl, dot, body, credit, legend, legendItems, groupEls, milItem, reachItem, fail, hl, slBox, slRows, slKey: '', slView: { shown: false, open: false, rows: [], plans: [] } });
     // A double-click or double-tap on the object's name turns floor 4's globe to it (two clicks within 350 ms; a click fires for mouse and finger).
     let lastNameClick = -Infinity;
     title.style.cursor = 'pointer';
@@ -714,8 +753,8 @@ export class RealSkyCard {
 
   /**
    * The default highlight (owner 2026-11-24, "turn it on by default"): on each arrival at the globe the default item goes on once the catalogue is
-   * in, unless one is on already or the player turned one off since the game loaded. Until the player has picked an item, the default is Selected
-   * country when the menu language (read now, it can change in the menu) is not USA and has a country in the dropdown, else Famous; after a pick it is the
+   * in, unless one is on already or the player turned one off since the game loaded. Until the player has picked an item, the default is Country
+   * when the menu language (read now, it can change in the menu) is not USA and has a country in the dropdown, else Famous; after a pick it is the
    * item last turned on.
    */
   _hlDefaultStep(f, arrived) {
@@ -882,15 +921,16 @@ export class RealSkyCard {
     if (!e.root) return;
     const p1 = this._page1();                       // page 1 (Sky 20): the card only: no failure line, key or credit row
     e.fail.style.display = this._loadFailed && !p1 ? 'block' : 'none';
-    // Touch: the six-kind key folds while the Highlight menu or a list is open, so the panel stays within its 342 px (research 2.1)
-    e.legend.style.display = this._loadFailed || p1 || (this._glass && this._hlView !== 'closed') ? 'none' : 'grid';
+    // Touch: the key folds while the Highlight menu or a list is open, so the panel stays within its 342 px (research 2.1); not while a Starlink layer is lit
+    // (its layers are rows of the key itself, §114 row 2) and the menu is closed
+    e.legend.style.display = this._loadFailed || p1 || (this._glass && this._hlView !== 'closed' && !(this._hlView === 'list' && this._slLitId())) ? 'none' : 'grid';
     e.credit.style.display = this._loadFailed || p1 ? 'none' : 'block';
     const minH = this._glass ? '44px' : '22px';
     const tick = (item, off) => {   // a kind row: the box holds a tick or nothing; a row that is off is dimmed
       item.style.minHeight = minH;
       item.style.opacity = off ? '0.45' : '1';
       item.setAttribute('aria-checked', off ? 'false' : 'true');
-      item.children[0].textContent = off ? '' : '\u2713';
+      item.children[0] && setTickShape(item.children[0], off ? 'off' : 'on');
     };
     for (const g of KEY_GROUPS) {
       const ge = e.groupEls[g.id];
@@ -900,7 +940,7 @@ export class RealSkyCard {
       ge.row.style.display = kinds.length ? 'flex' : 'none';
       ge.row.style.minHeight = minH;
       ge.row.style.opacity = st === 'off' ? '0.45' : '1';
-      ge.box.textContent = st === 'on' ? '\u2713' : (st === 'dash' ? '\u2013' : '');
+      setTickShape(ge.box, st);
       const mixed = st === 'dash' ? 'mixed' : (st === 'on' ? 'true' : 'false');
       if (g.open) {
         ge.boxWrap.style.width = this._glass ? '40px' : '20px';
@@ -916,10 +956,11 @@ export class RealSkyCard {
     CLASS_NAMES.forEach((n, i) => {
       const item = e.legendItems[i];
       const inGroup = KEY_GROUPS.find((g) => g.open && g.kinds.includes(n));
-      if (!inGroup) return;                                                     // the Rocket stages row was drawn with its group above
+      if (!inGroup || inGroup.id === 'starlink') return;                        // the Rocket stages row and the Starlink row were drawn with their group above
       item.style.display = this._kindInKey(n) && this._open.has(inGroup.id) ? 'flex' : 'none';
       tick(item, this._hidden(n));
     });
+    this._slKeyDraw();
     const mi = e.milItem;
     if (mi) {   // the "military" mark: inside Satellites, shown with its handlers while Satellites is open; ticked while the rings are on
       const onM = this.militaryOn();
@@ -934,7 +975,7 @@ export class RealSkyCard {
       ri.style.minHeight = this._glass ? '44px' : '22px';
       ri.style.opacity = offR ? '0.45' : '1';
       ri.setAttribute('aria-checked', offR ? 'false' : 'true');
-      ri.children[0].textContent = offR ? '' : '\u2713';
+      setTickShape(ri.children[0], offR ? 'off' : 'on');
     }
     this._syncDodge();                              // the panel's height may have changed (rows shown or hidden)
   }
@@ -1000,10 +1041,10 @@ export class RealSkyCard {
   }
 
   /* ---------------------------------------------------------------- the Highlight menu (Sky 23, lane H3; DECISIONS §95)
-   * One row "Highlight" under the search box; it opens the three items (Famous, Selected country, Heaviest); an item that is on shows its
+   * One row "Highlight" under the search box; it opens the three items (Famous, Country, Heaviest); an item that is on shows its
    * header (name, count, "Off") and its list; a list row turns the globe to the object and opens its card. The lists come from HighlightItems,
    * the drawing (fade, rings, names) from the layer's setHighlight. With a card open the list folds to its header; on page 1 only the header and
-   * "Off" show; on touch the six-kind key folds while the menu or a list is open. The panel is 342 px at most on the iPad (`panelPlacement`). */
+   * "Off" show; on touch the key folds while the menu or a list is open, but not while a Starlink layer is lit (its rows are in the key). The panel is 342 px at most on the iPad (`panelPlacement`). */
 
   /** The layer gives the card its highlight calls (`setHighlight`, `clearHighlight`, `setKeepOut`, `flyTo`, `select`, `rowOf`, `catalogue`, `highlights`). main.js calls this right after building the layer. */
   attachLayer(layer) {
@@ -1035,7 +1076,7 @@ export class RealSkyCard {
     off.setAttribute('aria-label', 'Turn the highlight off');
     press(off, () => this._hlOff());
     head.append(nameBtn, off);
-    // Selected country's dropdown (Sky 34 E, owner 2026-11-25): on its own line under the name while that item is on; keys typed in it never reach the game
+    // Country's dropdown (Sky 34 E, owner 2026-11-25): on its own line under the name while that item is on; keys typed in it never reach the game
     const sel = this._doc.createElement('select');
     sel.id = 'real-sky-hl-country';
     sel.setAttribute('aria-label', 'Choose the country to highlight');
@@ -1045,10 +1086,12 @@ export class RealSkyCard {
     sel.addEventListener('change', () => { this._hlSetCountry(sel.value); if (typeof sel.blur === 'function') sel.blur(); });
     head.append(sel);
     const tag = mk('real-sky-hl-tag', 'display:none;margin-top:2px;font-size:10px;line-height:1.3;color:#8392b3');
+    // "Also light:" (owner 2026-11-28, DECISIONS §114 row 4): a quiet line and buttons between the header (with Country's dropdown) and the list, so they are always in view
+    const also = mk('real-sky-hl-also', 'display:none;margin-top:4px');
     const strip = mk('real-sky-hl-strip', 'display:none;margin-top:3px;font-size:10px;line-height:1.3;color:#c9d6ef;min-height:13px');
     const list = mk('real-sky-hl-list', 'display:none;margin-top:3px;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;-webkit-overflow-scrolling:touch');
     const more = mk('real-sky-hl-more', 'display:none;margin-top:2px;font-size:10px;color:#8392b3');
-    // The Starlink layers' "Launched by" control (Sky 37 M task 6): row 1 "◀ 2026 ▶", row 2 a full-width Play button; the card's own element, below the (empty) list
+    // The Starlink layers' "Launched by" control (Sky 37 M task 6): row 1 "◀ 2026 ▶", row 2 a full-width Play button; built here, placed under the Starlink row of the key (§114 row 2)
     const years = mk('real-sky-hl-years', 'display:none;margin-top:4px');
     const yrRow = mk('real-sky-hl-yrrow', 'display:flex;align-items:center;justify-content:space-between;gap:4px');
     const yBtn = (id, text, label, fn) => {
@@ -1064,8 +1107,8 @@ export class RealSkyCard {
     play.textContent = 'Play';
     press(play, () => this._slPlay());
     years.append(yrRow, play);
-    wrap.append(btn, items, head, tag, strip, list, years, more);
-    return { wrap, btn, items, head, nameBtn, off, sel, tag, strip, list, more, years, yPrev, yText, yNext, play, itemEls: [], rowEls: [], listKey: '', itemsKey: '', selKey: '', openerRows: {}, press };
+    wrap.append(btn, items, head, also, tag, strip, list, more);
+    return { wrap, btn, items, head, nameBtn, off, sel, also, alsoKey: '', alsoState: [], tag, strip, list, more, years, yPrev, yText, yNext, play, itemEls: [], rowEls: [], listKey: '', itemsKey: '', selKey: '', litTitle: '', openerRows: {}, press };
   }
 
   /** The built items for the layer's data, the selected country, the key's ticks and the other states (cached; rebuilt when any of them changes). */
@@ -1087,14 +1130,14 @@ export class RealSkyCard {
     return !!flag && countryChoices(hl).some((c) => c.flag === flag);
   }
 
-  /** The country the Selected country item shows: the player's pick (saved), else the menu language's country when the dropdown has it, else the United States. */
+  /** The country the Country item shows: the player's pick (saved), else the menu language's country when the dropdown has it, else the United States. */
   _hlCountryFlag() {
     if (this._hlChoiceOk(this._hlCountry)) return this._hlCountry;
     const lang = this._getFlag ? this._getFlag() : null;
     return this._hlChoiceOk(lang) ? lang : 'USA';
   }
 
-  /** The dropdown picked a country: saved, and the lit set swaps while Selected country is on (same id: nothing else moves). @param {string} flag */
+  /** The dropdown picked a country: saved, and the lit set swaps while Country is on (same id: nothing else moves). @param {string} flag */
   _hlSetCountry(flag) {
     if (!this._hlChoiceOk(flag)) return;
     this._hlCountry = flag;
@@ -1158,7 +1201,7 @@ export class RealSkyCard {
   }
 
   /**
-   * An opener row ("By mission", "Starlink layers") opens or closes the rows under it (not saved). On the Mac both may be open; on touch opening one closes the
+   * An opener row ("By mission") opens or closes the rows under it (not saved). On touch opening one closes the
    * other (the key's groups do the same on touch: the menu is taller than the 342 px panel) and the opened rows are scrolled into view.
    * @param {string} group an HL_OPENERS group
    */
@@ -1205,6 +1248,10 @@ export class RealSkyCard {
     }
     const it = this._hlItemList(cat).find((i) => i.id === id);
     if (!it) { this._hlFamDead = null; return false; }
+    // Starlink's box shows or hides every Starlink dot (§114 row 2, call f): a layer picked with the box unticked ticks it first
+    if (it.group === 'starlink' && this.groupState('starlink') === 'off') this.setGroupTicked('starlink', true);
+    // a lit layer is a row of the key: a player's pick shows the rows so the lit one and the year are in view; the default step and the globe's `+` (auto) leave the saved open groups alone
+    if (it.group === 'starlink' && !auto && !this._open.has('starlink')) this.setGroupOpen('starlink', true);
     this._hlView = 'list';
     this._hlStrip = '';
     if (it.group && it.group in this._hlOpen) this._hlSetOpener(it.group, true);   // the menu, opened again, shows the group's rows so another one is one tap away
@@ -1239,7 +1286,7 @@ export class RealSkyCard {
     return snap;
   }
 
-  /** The globe's `+` after that `-`: the same item on again, with the same extras / "+ dead" state / year / filing (GlobeSteps `highlight.restore`). @param {{id: string, extras?: object, famDead?: boolean, slYear?: number, slPlan?: string}|null} snap @returns {boolean} */
+  /** The globe's `+` after that `-`: the same item on again, with the same extras / Dead state / year / filing (GlobeSteps `highlight.restore`). @param {{id: string, extras?: object, famDead?: boolean, slYear?: number, slPlan?: string}|null} snap @returns {boolean} */
   hlRestore(snap) {
     if (!snap || typeof snap.id !== 'string') return false;
     return this.hlPick(snap.id, true, snap);
@@ -1275,8 +1322,104 @@ export class RealSkyCard {
   /** Whether the "Launched by" Play row is left out (the player asked for less motion). */
   _slReduced() { try { return this._reducedMotion() === true; } catch (_) { return false; } }
 
-  /** A hand step of the year (the arrows): Play stops. @param {number} d -1 or 1 */
+  /** The id of the Starlink layer that is lit now, or ''. */
+  _slLitId() {
+    const L = this._layer, cur = L && typeof L.highlight === 'function' ? L.highlight() : null;
+    return cur && STARLINK_IDS.includes(cur.id) ? cur.id : '';
+  }
+
+  /**
+   * The year row and Play act on a layer that has a year: with none lit (nothing, or Planned), "All" is lit first and the tap then acts on it (coordinator's call c).
+   * @returns {boolean} a layer with a year is lit now
+   */
+  _slEnsureLayer() {
+    const lit = this._slLitId();
+    if (lit && lit !== ID_SL_PLANNED) return true;
+    return this.hlPick(STARLINK_IDS[0]) && !!this._slLitId();
+  }
+
+  /** A tap on one of the Starlink rows of the key: that layer is lit (the same as the old menu row); on touch the Starlink row stays in view. @param {string} id */
+  _slKeyPick(id) {
+    this.hlPick(id);
+    const ge = this._els.groupEls && this._els.groupEls.starlink, root = this._els.root;
+    if (this._glass && ge && root && typeof ge.row.offsetTop === 'number') root.scrollTop = Math.max(0, ge.row.offsetTop - 6);
+  }
+
+  /**
+   * The rows under the key's Starlink row (§114 row 2): one button per layer (All, 53°, 43°, 97°, 70°, Other, Planned), the lit one drawn lit; while Planned is lit
+   * its filings under it (the drawn one lit); then the year row and Play (dimmed while no layer with a year is lit). The legend is built once before the catalogue
+   * loads, so this runs from `_renderLegend` and redraws only when its key changed. The row's hover is the kind's sentence, then how big Starlink is.
+   */
+  _slKeyDraw() {
+    const e = this._els, sb = e.slBox, ge = e.groupEls && e.groupEls.starlink;
+    if (!sb || !ge) return;
+    const L = this._layer, cat = L && typeof L.catalogue === 'function' ? L.catalogue() : null;
+    const items = cat && this._kindInKey('starlink') ? this._hlItemList(cat).filter((i) => i.group === 'starlink') : [];
+    const glass = this._glass, litId = this._slLitId();
+    const open = this._open.has('starlink') && items.length > 0 && !this._loadFailed && !this._page1();
+    const planned = items.find((i) => i.id === ID_SL_PLANNED);
+    const filings = open && litId === ID_SL_PLANNED && planned ? planned.rows : [];
+    const dim = !litId || litId === ID_SL_PLANNED;
+    const hover = [LEGEND_HINTS[CLS_STARLINK], starlinkOpenerHover(cat)].filter(Boolean).join('\n');   // call d
+    if (ge.row.title !== hover) { ge.row.title = hover; ge.boxWrap.title = hover; }
+    const sbDisplay = open ? 'block' : 'none';
+    if (sb.style.display !== sbDisplay) sb.style.display = sbDisplay;
+    e.slView = { shown: ge.row.style.display !== 'none', open, rows: open ? items.map((i) => ({ title: i.title, lit: i.id === litId })) : [],
+      plans: filings.map((r) => ({ title: r.short || r.label, lit: r.plan === (planned && planned.plan) })), dim };
+    if (!open) { if (e.slKey) { e.slKey = ''; e.slRows.textContent = ''; } return; }
+    const key = [glass ? 1 : 0, litId, litId === ID_SL_PLANNED ? this._slPlan : '', this._slYear, items.map((i) => `${i.id}:${i.title}:${i.hover}`).join('|')].join('~');
+    if (e.slKey !== key) {
+      e.slKey = key;
+      e.slRows.textContent = '';
+      const d = this._doc, px = glass ? HL_ROW_PX_GLASS : 22;
+      for (const it of items) {
+        const lit = it.id === litId;
+        const b = d.createElement('div');
+        b.id = `real-sky-key-sl-${it.id}`;
+        b.style.cssText = `display:flex;align-items:center;box-sizing:border-box;margin-top:2px;padding:0 8px;min-height:${px}px;${HL_BTN_CSS}${lit ? `;${HL_LIT_CSS}` : ''}`;
+        if (lit) b.setAttribute('aria-current', 'true');
+        b.textContent = it.title;
+        if (it.hover !== undefined) b.title = it.hover;
+        e.hl.press(b, () => this._slKeyPick(it.id));
+        e.slRows.append(b);
+        if (it.id === ID_SL_PLANNED && lit) {
+          for (const row of it.rows) {
+            const rl = row.plan === it.plan;   // the filing that is drawn is the lit one
+            const f = d.createElement('div');
+            f.id = `real-sky-key-sl-plan-${row.plan}`;
+            f.style.cssText = `display:flex;align-items:center;box-sizing:border-box;margin:2px 0 0 14px;padding:0 6px;min-height:${px}px;border-radius:3px;cursor:pointer;touch-action:manipulation;font-size:10px;${rl ? 'background:rgba(90,130,210,0.55);' : ''}`;
+            if (rl) f.setAttribute('aria-current', 'true');
+            f.textContent = row.short || row.label;
+            f.title = glass ? '' : (row.sub || '');
+            e.hl.press(f, () => this.hlTapRow(row));
+            e.slRows.append(f);
+          }
+        }
+      }
+    }
+    e.hl.years.style.display = 'block';
+    e.hl.years.style.opacity = dim ? '0.45' : '1';
+    this._hlDrawYears(e.hl, glass);
+  }
+
+  /**
+   * The Starlink row of the key as drawn now (tests and the browser probe): `shown` the row is on screen, `open` its rows are, `rows` one per layer in order with `lit`,
+   * `plans` Planned's filings (only while Planned is lit), `year` the "Launched by" row (`dim` while no layer with a year is lit), `play` the Play button's word ('' when it is left out).
+   * @returns {{shown: boolean, open: boolean, rows: Array<{title: string, lit: boolean}>, plans: Array<{title: string, lit: boolean}>, year: {shown: boolean, dim: boolean, text: string}, play: string}}
+   */
+  slKeyState() {
+    const e = this._els, v = e.slView;
+    if (!v || !e.hl) return { shown: false, open: false, rows: [], plans: [], year: { shown: false, dim: false, text: '' }, play: '' };
+    return {
+      shown: v.shown, open: v.open, rows: v.rows, plans: v.plans,
+      year: { shown: v.open, dim: !!v.dim, text: v.open ? e.hl.yText.textContent : '' },
+      play: v.open && e.hl.play.style.display !== 'none' ? e.hl.play.textContent : '',
+    };
+  }
+
+  /** A hand step of the year (the arrows): Play stops. With no year layer lit, "All" is lit first (call c). @param {number} d -1 or 1 */
   _slStep(d) {
+    if (!this._slEnsureLayer()) return;
     this._slStop();
     const y = Math.min(YEAR_MAX, Math.max(YEAR_MIN, this._slYear + d));
     if (y === this._slYear) { this._hlRender(); return; }
@@ -1288,6 +1431,7 @@ export class RealSkyCard {
   _slPlay() {
     if (this._slReduced()) return;
     if (this._slTimer !== null) { this._slStop(); this._hlRender(); return; }
+    if (!this._slEnsureLayer()) return;
     this._slYear = YEAR_MIN;
     this._slTimer = this._timers.set(() => this._slTick(), SL_PLAY_MS);
     this._slReissue();
@@ -1311,7 +1455,7 @@ export class RealSkyCard {
   /** The year and the filing now, and whether Play runs (tests and the browser probe). */
   slState() { return { year: this._slYear, plan: this._slPlan, playing: this._slTimer !== null, overlay: this._slOverlay }; }
 
-  /** A list row: Selected country's "+ stages" / "+ debris" rows add that kind; a filing row of Planned picks that filing; any other turns the globe to the object (the first of a group) and opens its card. */
+  /** A list row: a filing row of Planned picks that filing; any other turns the globe to the object (the first of a group) and opens its card. */
   hlTapRow(row) {
     const L = this._layer;
     if (!L || !row) return false;
@@ -1320,23 +1464,6 @@ export class RealSkyCard {
       if (!cur || cur.id !== ID_SL_PLANNED || !STARLINK_PLANS.some((p) => p.id === row.plan)) return false;
       this._slPlan = row.plan;
       this._slReissue();
-      return true;
-    }
-
-    if (row.toggle === 'famDead') {                 // a family's "+ dead": the item's own state, kept here; the sets swap, nothing else moves
-      const cur = L.highlight ? L.highlight() : null;
-      const cat = L.catalogue ? L.catalogue() : null;
-      if (!cur || !cat) return false;
-      this._hlFamDead = this._hlFamDead === cur.id ? null : cur.id;
-      const it = this._hlItemList(cat).find((i) => i.id === cur.id);
-      if (it) L.setHighlight(toHighlight(it));
-      return true;
-    }
-    if (row.toggle) {
-      this._hlExtras = { ...this._hlExtras, [row.toggle]: !this._hlExtras[row.toggle] };
-      const cat = L.catalogue ? L.catalogue() : null;
-      const it = cat ? this._hlItemList(cat).find((i) => i.id === ID_COUNTRY) : null;
-      if (it) L.setHighlight(toHighlight(it));        // same id: the sets swap, nothing else moves
       return true;
     }
     if (this._floor !== FLOOR_GLOBE) return false;
@@ -1349,7 +1476,30 @@ export class RealSkyCard {
     return true;
   }
 
-  /** The menu language changed: Selected country follows it while it is on and the player has not picked a country (a pick stays). */
+  /**
+   * An "Also light:" button (DECISIONS §114 row 4; replaces the list's old "+ stages" / "+ debris" / "+ dead" rows): flips that extra for the item that is on, and the
+   * sets swap (same id: nothing else moves). Country: 'stages' | 'debris' (kept in `_hlExtras`); a family: 'dead' (kept in `_hlFamDead`, the family's id).
+   * @param {'stages'|'debris'|'dead'} key @returns {boolean} true when it flipped
+   */
+  hlTapAlso(key) {
+    const L = this._layer;
+    const cur = L && L.highlight ? L.highlight() : null;
+    const cat = L && L.catalogue ? L.catalogue() : null;
+    if (!cur || !cat) return false;
+    if (key === 'dead') {
+      const it = this._hlItemList(cat).find((i) => i.id === cur.id);
+      if (!it || !Array.isArray(it.also) || !it.also.some((a) => a.key === 'dead')) return false;
+      this._hlFamDead = this._hlFamDead === cur.id ? null : cur.id;
+    } else if ((key === 'stages' || key === 'debris') && cur.id === ID_COUNTRY) {
+      this._hlExtras = { ...this._hlExtras, [key]: !this._hlExtras[key] };
+    } else return false;
+    const it = this._hlItemList(cat).find((i) => i.id === cur.id);
+    if (it) L.setHighlight(toHighlight(it));
+    this._hlRender();
+    return true;
+  }
+
+  /** The menu language changed: Country follows it while it is on and the player has not picked a country (a pick stays). */
   _hlLanguageChanged() {
     this._hlItems = null;
     const L = this._layer, cur = L && L.highlight ? L.highlight() : null;
@@ -1371,7 +1521,9 @@ export class RealSkyCard {
       tag: vis(e.tag) ? e.tag.textContent : '', country: vis(e.sel) ? e.sel.value : '', strip: vis(e.strip) ? e.strip.textContent : '', headTitle: e.head.title || '', list: vis(e.list), more: vis(e.more) ? e.more.textContent : '',
       offShown: vis(e.off), keyFolded: this._els.legend.style.display === 'none',
       items: e.itemEls.map((n) => n.textContent),
-      rows: e.rowEls.map((r) => ({ label: r.label, sub: r.sub, state: r.state, dim: r.labelEl.style.opacity === '0.45', title: r.el.title })),
+      lit: vis(e.items) ? (e.litTitle || '') : '',   // the picked item's row in the menu (drawn lit, no tick before the name)
+      also: vis(e.also) ? e.alsoState.map((a) => ({ word: a.word, on: a.on })) : [],   // the "Also light:" buttons (Stages, Debris / Dead)
+      rows: e.rowEls.map((r) => ({ label: r.label, sub: r.sub, state: r.state, lit: !!r.lit, dim: r.labelEl.style.opacity === '0.45', title: r.el.title })),
     };
   }
 
@@ -1383,7 +1535,7 @@ export class RealSkyCard {
     if (!force && now - this._hlTickMs < HL_TICK_MS) return;
     this._hlTickMs = now;
     for (const r of e.rowEls) {
-      if (r.toggle || r.plan) continue;
+      if (r.plan) continue;
       const i = L.rowOf(r.first);
       const v = i >= 0 ? L.rowView(i) : '';
       let state = v === 'behind' || v === 'off' || v === 'hidden' ? v : '';
@@ -1425,7 +1577,7 @@ export class RealSkyCard {
     const headOn = view === 'list' && !!cur;
     const showBtn = !p1 && avail && view !== 'list';
     const showItems = !p1 && avail && view === 'menu';
-    const showList = headOn && !p1 && !!mine && !folded;
+    const showList = headOn && !p1 && !!mine && !folded && mine.group !== 'starlink';   // a Starlink layer has no list: its rows, Planned's filings and the year live in the key (§114 row 2)
     const set = (n, on, kind = 'block') => { const v = on ? kind : 'none'; if (n.style.display !== v) n.style.display = v; };
     const rowH = `${glass ? HL_ROW_PX_GLASS : HL_ROW_PX}px`;
     set(e.wrap, showBtn || showItems || headOn);
@@ -1460,7 +1612,7 @@ export class RealSkyCard {
       if (e.head.title !== hover) e.head.title = hover;
     }
     set(e.tag, false);
-    // Selected country: the dropdown under the name (a list of choices from HighlightItems; 44 px tall on touch)
+    // Country: the dropdown under the name (a list of choices from HighlightItems; 44 px tall on touch)
     const showSel = headOn && !p1 && !!mine && mine.id === ID_COUNTRY && Array.isArray(mine.choices);
     set(e.sel, showSel);
     if (showSel) {
@@ -1477,16 +1629,18 @@ export class RealSkyCard {
     set(e.strip, false);
     // the list
     set(e.list, showList);
-    set(e.years, showList && !!mine.yearControl);   // the Starlink layers' "Launched by" control, below the (empty) list
+    const showAlso = showList && Array.isArray(mine.also) && mine.also.length > 0;   // "Also light:" sits above the list and never scrolls with it
+    set(e.also, showAlso);
+    if (showAlso) this._hlDrawAlso(e, mine, glass); else if (e.alsoKey) { e.alsoKey = ''; e.alsoState = []; e.also.textContent = ''; }
     set(e.more, false);
     if (!headOn && e.listKey) { e.listKey = ''; e.rowEls = []; e.list.textContent = ''; }
     if (showList) this._hlDrawList(e, mine, glass);
-    if (showList && mine.yearControl) this._hlDrawYears(e, glass);
     if (headOn !== this._hlHeadOn) { this._hlHeadOn = headOn; this._syncCardGap(); this._syncDisplay(); }
     if (!fromParent) this._renderLegend();
   }
 
-  _hlDrawItems(e, items, cur, rowH) {
+  _hlDrawItems(e, itemsAll, cur, rowH) {
+    const items = itemsAll.filter((i) => i.group !== 'starlink');   // the Starlink layers are rows of the key, not of this menu (§114 row 2)
     const grouped = new Set(HL_OPENERS.map((o) => o.group));
     const top = items.filter((i) => !grouped.has(i.group));
     const opens = HL_OPENERS.map((o) => ({ ...o, items: items.filter((i) => i.group === o.group) })).filter((o) => o.items.length > 0).map((o) => ({ ...o, open: this._hlOpen[o.group] === true }));
@@ -1496,26 +1650,28 @@ export class RealSkyCard {
     e.items.textContent = '';
     e.itemEls = [];
     e.openerRows = {};
+    e.litTitle = '';
     const d = this._doc;
     for (const it of top) {
+      const lit = !!cur && cur.id === it.id;   // the picked item is a lit row (§114 row 3), not a name with a tick before it
       const row = d.createElement('div');
       row.id = `real-sky-hl-item-${it.id}`;
-      row.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:6px;box-sizing:border-box;padding:3px 8px;margin-top:2px;min-height:${rowH};${HL_BTN_CSS}`;
+      row.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:6px;box-sizing:border-box;padding:3px 8px;margin-top:2px;min-height:${rowH};${HL_BTN_CSS}${lit ? `;${HL_LIT_CSS}` : ''}`;
+      if (lit) { row.setAttribute('aria-current', 'true'); e.litTitle = it.title; }
       // Sky 34 (owner 2026-11-25): the title only, wrapped onto a second line when long; the count and the country are the row's hover.
       row.title = it.country ? `${it.country.name} \u00b7 ${fmtInt(it.count)}` : fmtInt(it.count);
-      const a = d.createElement('span'); a.style.cssText = 'min-width:0;white-space:normal;overflow-wrap:anywhere'; a.textContent = `${cur && cur.id === it.id ? '\u2713 ' : ''}${it.title}`;
+      const a = d.createElement('span'); a.style.cssText = 'min-width:0;white-space:normal;overflow-wrap:anywhere'; a.textContent = it.title;
       row.append(a);
       e.press(row, () => this.hlPick(it.id));
       e.items.append(row);
       e.itemEls.push(row);
     }
-    // The openers: "By mission" (the families; owner 11-25 "Choose another name." for "Families", then "consider changing by job to mission") and "Starlink layers" (Sky 37):
-    // each one row that opens its rows indented 14 px under it; the count of an item is the item's hover (Sky 34, §108 row 6)
+    // The opener: "By mission" (the families; owner 11-25 "Choose another name." for "Families", then "consider changing by job to mission"):
+    // one row that opens its rows indented 14 px under it; the count of an item is the item's hover (Sky 34, §108 row 6)
     for (const o of opens) {
       const fr = d.createElement('div');
       fr.id = o.id;
       fr.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:6px;box-sizing:border-box;padding:0 8px;margin-top:2px;min-height:${rowH};${HL_BTN_CSS}`;
-      if (o.group === 'starlink') { const cat = this._layer && typeof this._layer.catalogue === 'function' ? this._layer.catalogue() : null; fr.title = starlinkOpenerHover(cat); }
       const fa = d.createElement('span'); fa.textContent = o.word;
       const fb = d.createElement('span'); fb.style.cssText = 'color:#8392b3;font-size:10px'; fb.textContent = o.open ? '\u25b4' : '\u25be';
       fr.append(fa, fb);
@@ -1526,13 +1682,15 @@ export class RealSkyCard {
       e.openerRows[o.group] = fr;
       if (!o.open) continue;
       for (const it of o.items) {
+        const lit = !!cur && cur.id === it.id;
         const row = d.createElement('div');
         row.id = `real-sky-hl-item-${it.id}`;
-        row.style.cssText = `display:flex;align-items:center;gap:6px;box-sizing:border-box;padding:3px 8px;margin:2px 0 0 14px;min-height:${rowH};${HL_BTN_CSS}`;
+        row.style.cssText = `display:flex;align-items:center;gap:6px;box-sizing:border-box;padding:3px 8px;margin:2px 0 0 14px;min-height:${rowH};${HL_BTN_CSS}${lit ? `;${HL_LIT_CSS}` : ''}`;
+        if (lit) { row.setAttribute('aria-current', 'true'); e.litTitle = it.title; }
         if (it.hover !== undefined) row.title = it.hover;
         else if (!it.noCount) row.title = fmtInt(it.count);
         const a = d.createElement('span'); a.style.cssText = 'min-width:0;white-space:normal;overflow-wrap:anywhere';
-        a.textContent = `${cur && cur.id === it.id ? '\u2713 ' : ''}${it.title}`;
+        a.textContent = it.title;
         row.append(a);
         e.press(row, () => this.hlPick(it.id));
         e.items.append(row);
@@ -1541,7 +1699,37 @@ export class RealSkyCard {
     }
   }
 
-  /** The Starlink layers' "Launched by" control: the year between two arrows, and Play (left out under reduced motion). Cheap: runs with every render of the list. */
+  /**
+   * The "Also light:" line: a quiet caption, then one button per `item.also` entry side by side (Country: Stages, Debris; By mission: Dead). A button is filled in
+   * while it is on (aria-pressed); its hover is the item's own text (the count). 44 px tall on touch, 22 px with a mouse. Keyed: redrawn only when something changed.
+   */
+  _hlDrawAlso(e, item, glass) {
+    const list = item.also;
+    const key = `${item.id}|${glass ? 1 : 0}|${list.map((a) => `${a.key}${a.on ? '+' : '-'}${a.hover}`).join(',')}`;
+    if (e.alsoKey === key) return;
+    e.alsoKey = key;
+    e.alsoState = list.map((a) => ({ word: a.word, on: a.on }));
+    e.also.textContent = '';
+    const d = this._doc;
+    const cap = d.createElement('div');
+    cap.style.cssText = 'font-size:10px;line-height:1.3;color:#8392b3;margin-bottom:2px';
+    cap.textContent = 'Also light:';
+    const row = d.createElement('div');
+    row.style.cssText = 'display:flex;gap:4px';
+    for (const a of list) {
+      const b = d.createElement('div');
+      b.id = `real-sky-hl-also-${a.key}`;
+      b.style.cssText = `flex:1;min-width:0;display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:${glass ? HL_ROW_PX_GLASS : 22}px;padding:0 4px;${HL_BTN_CSS}${a.on ? `;${HL_LIT_CSS}` : ''}`;
+      b.textContent = a.word;
+      b.title = glass ? '' : a.hover;
+      b.setAttribute('aria-pressed', a.on ? 'true' : 'false');
+      e.press(b, () => this.hlTapAlso(a.key));
+      row.append(b);
+    }
+    e.also.append(cap, row);
+  }
+
+  /** The Starlink layers' "Launched by" control: the year between two arrows, and Play (left out under reduced motion), under the key's Starlink rows. Cheap: runs with every redraw of those rows. */
   _hlDrawYears(e, glass) {
     const px = glass ? HL_ROW_PX_GLASS : HL_ROW_PX - 2;
     const first = this._slYear <= YEAR_MIN, last = this._slYear >= YEAR_MAX;
@@ -1562,7 +1750,7 @@ export class RealSkyCard {
   _hlDrawList(e, item, glass) {
     const visible = glass ? HL_LIST_ROWS_GLASS : HL_LIST_ROWS;
     const rowPx = glass ? HL_LIST_ROW_PX_GLASS : HL_LIST_ROW_PX;
-    const key = `${item.id}|${glass ? 1 : 0}|${item.plan || ''}|${item.rows.map((r) => `${r.key}${r.on ? '+' : ''}${r.short || r.label}`).join(',')}`;
+    const key = `${item.id}|${glass ? 1 : 0}|${item.plan || ''}|${item.rows.map((r) => `${r.key}${r.short || r.label}`).join(',')}`;
     e.list.style.maxHeight = `${visible * rowPx}px`;
     if (e.listKey !== key) {
       e.listKey = key;
@@ -1572,15 +1760,17 @@ export class RealSkyCard {
       for (const row of item.rows) {
         // Sky 34 (owner 2026-11-25): a row is its name and nothing else, on both screens: the short name when the data has one ("ISS"); a row that is behind Earth, off screen or hidden
         // in the key is dimmed (`_hlTick`); the grey note under a row is gone (the Mac shows it as the row's hover; on touch the card shows the story when the row is tapped).
+        const lit = !!row.plan && row.plan === item.plan;   // Planned: the filing that is drawn is the lit row
         const el = d.createElement('div');
-        el.style.cssText = `display:flex;align-items:center;box-sizing:border-box;min-height:${rowPx}px;padding:0 6px;border-radius:3px;cursor:pointer;touch-action:manipulation;line-height:18px;`;
+        el.style.cssText = `display:flex;align-items:center;box-sizing:border-box;min-height:${rowPx}px;padding:0 6px;border-radius:3px;cursor:pointer;touch-action:manipulation;line-height:18px;${lit ? 'background:rgba(90,130,210,0.55);' : ''}`;
+        if (lit) el.setAttribute('aria-current', 'true');
         el.title = glass ? '' : (row.sub || '');
-        const labelText = `${row.plan && row.plan === item.plan ? '\u2713 ' : ''}${row.short || row.label}`;   // Planned: a tick on the filing that is drawn
+        const labelText = row.short || row.label;
         const label = d.createElement('span'); label.style.cssText = 'flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;color:#e8eefc'; label.textContent = labelText;
         el.append(label);
         e.press(el, () => this.hlTapRow(row));
         e.list.append(el);
-        e.rowEls.push({ el, labelEl: label, label: labelText, sub: row.sub || '', first: row.first, norads: row.norads || null, toggle: row.toggle || null, plan: row.plan || null, state: '' });
+        e.rowEls.push({ el, labelEl: label, label: labelText, sub: row.sub || '', first: row.first, norads: row.norads || null, plan: row.plan || null, lit, state: '' });
       }
     this._hlTickMs = -Infinity;
     this._hlHeadOn = false;                         // the Highlight header shows (an item is on): page 1 then shows the panel with no card
@@ -1605,7 +1795,8 @@ export class RealSkyCard {
     if (e.titleEl) e.titleEl.title = [i.short ? i.name : null, `number ${i.norad}`, `tilt ${i.tilt}`, `size ${i.size}`, i.sizeNote, i.asOf].filter(Boolean).join('\n');
     const rows = [
       i.story ? [null, i.story, true] : null,          // a Famous object's line (HighlightItems.famousStory), full width, quiet
-      i.kind, i.height, i.mass || null,
+      i.flag && i.flag.text ? { text: `${i.kind} ${i.flag.text}`, title: i.flag.name } : i.kind,   // the kind line ends with a small flag; its hover names the country (§114 row 5)
+      i.height, i.mass || null,
       i.launched ? `launched ${i.launched}` : null,
     ].filter(Boolean);
     e.body.textContent = '';
@@ -1615,6 +1806,10 @@ export class RealSkyCard {
         const [, v, quiet] = r;
         line.style.cssText = quiet ? 'margin-top:1px;margin-bottom:3px;color:#c9d6ef;font-size:10px;line-height:1.3' : 'margin-top:2px;color:#ffb06b;font-size:10px';
         line.textContent = v;
+      } else if (typeof r === 'object') {
+        line.style.cssText = 'overflow-wrap:anywhere';
+        line.textContent = r.text;
+        line.title = r.title;
       } else {
         line.style.cssText = 'overflow-wrap:anywhere';
         line.textContent = r;

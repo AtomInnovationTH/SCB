@@ -4,13 +4,13 @@
  * `layer.highlights()` (data/highlights.json); RealSkyCard draws them and hands `toHighlight(item)` to `layer.setHighlight`.
  *
  *   Famous             the hand list of data/highlights.json, one object or group a row, its plain line beside the name;
- *   Selected country   the country picked in the dropdown in its header (Sky 34 E; default the menu language's country, else United States;
+ *   Country            the country picked in the dropdown in its header (Sky 34 E; default the menu language's country, else United States;
  *                      flag -> GCAT State codes): its working, dead, "satellite" and unknown objects, Starlink left out, listed by kind with the
- *                      biggest named; "+ stages" and "+ debris" add those kinds;
+ *                      biggest named; the "Also light" buttons Stages and Debris add those kinds;
  *   Heaviest           every object over 1,000 kg of every kind the key shows now (working included, any height; a kind unticked in the key is
  *                      left out; Sky 34 E, not SkyLook's `isHeavyRow`): all of them lit, the heaviest 25 listed grouped by family.
  *   Families           Navigation, Weather, Internet fleets, Spy satellites (the catalogue's `fam` column), People on board (data/highlights.json
- *                      `crew`): working ones lit first, "+ dead" adds the rest (Sky 33, DECISIONS §105 rows 1-3).
+ *                      `crew`): working ones lit first, the "Also light" button Dead adds the rest (Sky 33, DECISIONS §105 rows 1-3; Sky 42 §114 row 4).
  *
  * Nothing here is made up: names, masses and owners are the catalogue's; a row with no mass says nothing about mass.
  *
@@ -212,7 +212,7 @@ export function countryRows(cat, code) {
 }
 
 /**
- * Selected country: the country picked in the header's dropdown. `extras` = { stages, debris } add those kinds to what is lit (the list gets a row for each).
+ * Country: the country picked in the header's dropdown. `extras` = { stages, debris } add those kinds to what is lit (the card's "Also light:" buttons, item field `also`; Sky 42, §114 row 4).
  * @param {object} cat @param {object} hl @param {string} flag the choice's flag code ('USA', 'THA', 'RUS', 'EUR' ...; see `countryChoices`)
  * @param {{stages?:boolean, debris?:boolean}} [extras]
  */
@@ -237,19 +237,17 @@ export function buildCountry(cat, hl, flag, extras = {}) {
       norads: g.list.map((x) => x[c.norad]), first: big[c.norad], count: g.list.length,
     });
   }
-  const extra = [['stages', r.stages, 'stage', 'stages'], ['debris', r.debris, 'debris', 'debris']];
-  for (const [key, list, one, many] of extra) {
+  // "Also light:" buttons (owner 2026-11-28, DECISIONS §114 row 4), not list rows: Stages and Debris, only those the country has; the count is the hover
+  const also = [];
+  for (const [key, list, one, many, word] of [['stages', r.stages, 'stage', 'stages', 'Stages'], ['debris', r.debris, 'debris', 'debris', 'Debris']]) {
     if (list.length === 0) continue;
     const on = extras[key] === true;
     if (on) for (const x of list) norads.add(x[c.norad]);
-    rows.push({
-      key: `extra-${key}`, toggle: key, on, label: `${on ? '\u2713 ' : '+ '}${fmtInt(list.length)} ${list.length === 1 ? one : many}`,
-      sub: on ? 'lit too (tap to take away)' : 'tap to light them too', norads: list.map((x) => x[c.norad]), first: list[0][c.norad], count: list.length,
-    });
+    also.push({ key, word, on, hover: `${fmtInt(list.length)} ${list.length === 1 ? one : many}` });
   }
   return {
-    id: ID_COUNTRY, title: 'Selected country', flag, choices: countryChoices(hl), count: norads.size, header: `${country.name} \u00b7 ${fmtInt(norads.size)}`, country, credit: creditLine(cat),
-    honesty: '', rows, norads, names, litCount: norads.size, extras: { stages: extras.stages === true, debris: extras.debris === true },
+    id: ID_COUNTRY, title: 'Country', flag, choices: countryChoices(hl), count: norads.size, header: `${country.name} \u00b7 ${fmtInt(norads.size)}`, country, credit: creditLine(cat),
+    honesty: '', rows, also, norads, names, litCount: norads.size, extras: { stages: extras.stages === true, debris: extras.debris === true },
   };
 }
 
@@ -301,12 +299,12 @@ export function buildHeaviest(cat, hidden = []) {
 }
 
 /**
- * The menu's items, in order, each null-free (an item the data cannot give is left out): Famous, Selected country, Heaviest, then the
+ * The menu's items, in order, each null-free (an item the data cannot give is left out): Famous, Country, Heaviest, then the
  * Families (`group: 'families'`; the card draws them under a "By mission" row).
  * @param {object|null} cat `layer.catalogue()` @param {object|null} hl `layer.highlights()` @param {string|null} flag the selected country's flag code
- * @param {{stages?:boolean, debris?:boolean}} [extras] the Selected country extras now on
+ * @param {{stages?:boolean, debris?:boolean}} [extras] the Country extras now on
  * @param {{joined?:boolean, famDead?:string|null, hidden?:string[], slYear?:number, slPlan?:string}} [opts] `joined` = the catalogue's working / dead status is trusted (default: the data's own
- *   `statusJoined`); `famDead` = the id of the family whose "+ dead" is on (the card keeps that state); `hidden` = the kinds unticked in the key (Heaviest leaves them out);
+ *   `statusJoined`); `famDead` = the id of the family whose Dead button is on (the card keeps that state); `hidden` = the kinds unticked in the key (Heaviest leaves them out);
  *   `slYear` = the "Launched by" year of the Starlink layers (default the last, all of them); `slPlan` = the filing "Planned" draws (default the first)
  * @returns {Array<object>}
  */
@@ -319,7 +317,7 @@ export function buildItems(cat, hl, flag, extras, opts = {}) {
 
 /* ---------------------------------------------------------------- Families (Sky 33, DECISIONS §105 rows 1-3)
  * Five rows under "Families": Navigation, Weather, Internet fleets, Spy satellites, People on board. A family lights its working satellites
- * first; its last list row "+ dead (N)" adds the ones that stopped working or have no report. The code of each satellite is the catalogue's
+ * first; its "Also light" button Dead adds the ones that stopped working or have no report. The code of each satellite is the catalogue's
  * `fam` column (scripts/skyPack.mjs `FAM`); People on board is the dated hand list in data/highlights.json `crew`. */
 
 export const ID_FAM_NAV = 'fam-nav', ID_FAM_WEATHER = 'fam-weather', ID_FAM_NET = 'fam-net', ID_FAM_SPY = 'fam-spy', ID_FAM_CREW = 'fam-crew';
@@ -336,6 +334,23 @@ const STATE_NAMES = {
   MA: 'Morocco', EG: 'Egypt', DZ: 'Algeria', NL: 'Netherlands', P: 'Portugal', AU: 'Australia', UAE: 'United Arab Emirates', KP: 'North Korea',
 };
 const stateName = (code) => STATE_NAMES[code] || code;
+
+/**
+ * The object card's flag (owner 2026-11-28, DECISIONS §114 row 5): the eight GCAT State codes that own 93 % of the catalogue's objects (measured 11-28).
+ * The flag is two Unicode regional-indicator letters (the system draws them; no picture files, and Windows shows the two letters instead).
+ * The Soviet Union has no flag: it reads "USSR". Any other code (and '' or a non-string) gives null.
+ */
+const FLAG_COUNTRIES = {
+  US: { iso: 'US', name: 'United States' }, CN: { iso: 'CN', name: 'China' }, RU: { iso: 'RU', name: 'Russia' }, SU: { iso: null, word: 'USSR', name: 'Soviet Union' },
+  UK: { iso: 'GB', name: 'United Kingdom' }, F: { iso: 'FR', name: 'France' }, J: { iso: 'JP', name: 'Japan' }, IN: { iso: 'IN', name: 'India' },
+};
+/** @param {string} code a GCAT State code @returns {{text: string, name: string}|null} */
+export function countryFlag(code) {
+  const c = typeof code === 'string' && Object.prototype.hasOwnProperty.call(FLAG_COUNTRIES, code) ? FLAG_COUNTRIES[code] : null;
+  if (!c) return null;
+  const text = c.iso ? String.fromCodePoint(...[...c.iso].map((ch) => 0x1F1E6 + ch.charCodeAt(0) - 65)) : c.word;
+  return { text, name: c.name };
+}
 /** The state codes that read as the same country (a row's `state` for the Soviet Union and for Russia). */
 const stateKey = (code) => (code === 'SU' ? 'RU' : code);
 
@@ -376,7 +391,7 @@ function buildCodeFamily(cat, def, byCode, joined, dead) {
   for (const code of def.codes) for (const r of byCode.get(code) || []) members.push(r);
   if (members.length === 0) return null;
   members.sort((a, b) => a[c.norad] - b[c.norad]);
-  // statuses not trusted: every member is lit and nothing is said about working; else the working ones, and "+ dead" adds the rest
+  // statuses not trusted: every member is lit and nothing is said about working; else the working ones, and Dead adds the rest
   const working = joined ? members.filter((r) => r[c.cls] === CLS_WORKING) : members;
   const rest = joined ? members.filter((r) => r[c.cls] !== CLS_WORKING) : [];
   const on = joined && rest.length > 0 && dead === true;
@@ -392,7 +407,7 @@ function buildCodeFamily(cat, def, byCode, joined, dead) {
     names.set(ordered[0][c.norad], label);
   };
   if (def.by === 'state') {
-    // the top countries by their members (all of them, so the rows do not change with "+ dead"), then "Other countries"
+    // the top countries by their members (all of them, so the rows do not change with Dead), then "Other countries"
     const tally = new Map();
     for (const r of members) { const k = c.state >= 0 && r[c.state] >= 0 ? stateKey(cat.states[r[c.state]]) : ''; tally.set(k, (tally.get(k) || 0) + 1); }
     const top = [...tally.entries()].filter(([k]) => k !== '').sort((a, b) => (b[1] - a[1]) || stateName(a[0]).localeCompare(stateName(b[0]))).slice(0, COUNTRY_TOP).map(([k]) => k);
@@ -403,19 +418,14 @@ function buildCodeFamily(cat, def, byCode, joined, dead) {
     const fi = (cat.fields || []).indexOf('fam');
     for (const [code, label, note] of def.rows) pushRow(`fam-${code}`, label, note, lit.filter((r) => r[fi] === code));
   }
-  if (joined && rest.length > 0) {
-    rows.push({
-      key: 'extra-dead', toggle: 'famDead', on,
-      label: `${on ? '\u2713 ' : '+ '}dead`,
-      sub: on ? 'lit too (tap to take away)' : `adds ${fmtInt(rest.length)} dead or no-status sats`,
-      norads: rest.map((r) => r[c.norad]), first: rest[0][c.norad], count: rest.length,
-    });
-  }
+  // "Also light:" Dead (owner 2026-11-28, DECISIONS §114 row 4): a button above the list, not a list row; off, the hover says what it adds (§108 row 10)
+  const also = [];
+  if (joined && rest.length > 0) also.push({ key: 'dead', word: 'Dead', on, hover: on ? 'lit too (tap to take away)' : `adds ${fmtInt(rest.length)} dead or no-status sats` });
   const norads = new Set(lit.map((r) => r[c.norad]));
   return {
     id: def.id, title: def.title, group: 'families', family: true, count: working.length, all: members.length, joined,
     header: `${def.title} \u00b7 ${fmtInt(norads.size)} of ${fmtInt(members.length)} shown`, tag: def.tag, credit: creditLine(cat), honesty: def.honesty,
-    rows, norads, names, litCount: norads.size, working: working.map((r) => r[c.norad]), rest: rest.map((r) => r[c.norad]), famDead: on,
+    rows, also, norads, names, litCount: norads.size, working: working.map((r) => r[c.norad]), rest: rest.map((r) => r[c.norad]), famDead: on,
   };
 }
 
@@ -467,10 +477,11 @@ export function buildFamilies(cat, hl, o) {
 }
 
 /* ---------------------------------------------------------------- Starlink layers (Sky 37 lane M, DECISIONS §93 row 3, §110)
- * Seven rows under "Starlink layers": All, 53°, 43°, 97°, 70°, Other, Planned. A layer lights its satellites in its own colour, with a thin ring at its
+ * Seven rows under the key's Starlink row (Sky 42, §114 row 2; before, "Starlink layers" in the menu): All, 53°, 43°, 97°, 70°, Other, Planned. A layer lights its satellites in its own colour, with a thin ring at its
  * height (`rims`, drawn by StarlinkRims through the card's overlay); "Launched by <year>" keeps the ones launched by then that still fly; Planned lights
- * nothing and fades nothing: it draws one filing at a time (rings for approved shells, a band where only a height range is public). Lit Starlink dots
- * stay drawn when the key hides the Starlink kind (`showHidden`). Names are the menu's words only; the counts are the hover (§108 rows 3, 6, 11). */
+ * nothing and fades nothing: it draws one filing at a time (rings for approved shells, a band where only a height range is public). The items still
+ * pass `showHidden`, but the card never leaves a Starlink item lit with the Starlink box unticked (Sky 42, §114 row 2: picking ticks the box,
+ * unticking turns the item off). Names are the key's words only; the counts are the hover (§108 rows 3, 6, 11). */
 
 export const ID_SL_ALL = 'sl-all', ID_SL_OTHER = 'sl-other', ID_SL_PLANNED = 'sl-planned';
 /** The ids of the seven Starlink items, in menu order. */
@@ -495,7 +506,7 @@ function planRims(p) {
 }
 
 /**
- * The hover of the "Starlink layers" opener row: how big Starlink is, one number each, no ranges.
+ * The hover of the key's Starlink row (second line, after the kind's sentence): how big Starlink is, one number each, no ranges.
  * @param {{rows:Array[], snapshotUtc?:string}} cat @returns {string} '' when the catalogue has no Starlink row
  */
 export function starlinkOpenerHover(cat) {

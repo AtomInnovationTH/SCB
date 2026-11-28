@@ -31,7 +31,7 @@ import { SkyPropagator, WGS72 } from '../systems/SkyPropagator.js';
 import { GameClock } from '../systems/GameDate.js';
 import { meoRadialMap, radiusPxForAltKm, chartTextBoxes, chartTextVersion } from './SdaChart.js';
 import { cardFields, CLASS_COLORS, CLASS_NAMES, CLS_STARLINK, isStarlinkRow, MIL_COLOR } from './RealSkyCard.js';
-import { displayName, famousStory, famousShort } from './HighlightItems.js';
+import { displayName, famousStory, famousShort, countryFlag } from './HighlightItems.js';
 import { StorageKeys } from '../core/StorageKeys.js';
 import { LOOK_IDS, buildLook, ringTextureBytes, dotTextureBytes, lookFromSearch, installSkyLookHooks, measureClutter } from './SkyLook.js';
 import { devGlareB } from '../core/DevHost.js';
@@ -963,6 +963,10 @@ export class RealSkyLayer {
     if (story) f.story = story;
     const short = famousShort(this._highlights, norad);   // its short name ("ISS", "Hubble") becomes the card's title; f.name stays the catalogue name (the title's hover)
     if (short) f.short = short;
+    const stAt = Array.isArray(this._sky.fields) ? this._sky.fields.indexOf('state') : -1;   // the owner's country (a GCAT State code); by name, never by position
+    const st = stAt >= 0 && Array.isArray(this._sky.states) ? this._sky.states[this._rows[i][stAt]] : '';
+    const flag = countryFlag(st);   // the eight big owners only (DECISIONS §114 row 5); -1, '' and every other code: none
+    if (flag) f.flag = flag;
     return f;
   }
 

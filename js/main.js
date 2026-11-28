@@ -2085,8 +2085,8 @@ async function init() {
   // LADDER.ENABLED is false.
   // The real catalogue (data/sky.json, fetched on the first entry to floor 4 or 5) as dots; both floors show/hide it from their
   // activate()/deactivate(). ActiveSatellites' hand-placed template orbits are hidden while it shows (nothing invented on 4-5).
-  // The Highlight menu's "Selected country" starts on the menu language's country (its flag) until the player picks one in its dropdown (Sky 23 H3, Sky 34 E).
-  // Famous is on when the globe opens (owner 2026-11-24, "turn it on by default"); a non-English menu language opens on Selected country until the player
+  // The Highlight menu's "Country" starts on the menu language's country (its flag) until the player picks one in its dropdown (Sky 23 H3, Sky 34 E).
+  // Famous is on when the globe opens (owner 2026-11-24, "turn it on by default"); a non-English menu language opens on Country until the player
   // picks an item (RealSkyCard._hlDefaultStep). Off or Esc keeps it off until the game reloads.
   const realSkyCard = new RealSkyCard({
     getFlag: () => settingsManager.getLanguageEntry().flag,
@@ -2930,7 +2930,7 @@ async function init() {
         isHidden: () => _globeClockHidden,
         setHidden: (h) => { _globeClockHidden = h === true; },
       },
-      // The boxes `-` and `+` count (GlobeSteps `globeStepsKinds`, one function the tests build too; Sky 33 review e): the three groups and "reach" last.
+      // The boxes `-` and `+` count (GlobeSteps `globeStepsKinds`, one function the tests build too; Sky 33 review e): the four groups and "reach" last.
       kinds: globeStepsKinds({ card: realSkyCard, reachName: REACH_NAME, reach: () => navcomFloor.reachOrb }),
       // A highlight that is on goes off first (Sky 33, the review of Sky 32: its header and "Off" are in the panel the next `-` hides); `+` brings the same item back.
       highlight: { isOn: () => realSkyCard.hlIsOn(), off: () => realSkyCard.hlTurnOff(), restore: (snap) => realSkyCard.hlRestore(snap) },

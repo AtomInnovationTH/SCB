@@ -6,15 +6,14 @@
  *   when one is on; Sky 33, the review of Sky 32: the panel that holds its header and "Off" is the next step, so without this the highlight could
  *   not be turned off) · −2: the object panel hidden · −3: the time buttons hidden · −4 …: one ticked box unticked per press, the lowest box first,
  *   until none is ticked. The boxes are the key's
- *   three groups (a group is ONE box, open or closed) and "reach": from the bottom reach, Debris, Rocket stages, Satellites (Sky 32, owner
+ *   four groups (a group is ONE box, open or closed) and "reach": from the bottom reach, Debris, Rocket stages, Starlink, Satellites (Sky 32, owner
  *   2026-11-24, DECISIONS §104 row 4). The "military" mark is never one of them.
  *
  * `-` moves one step down, `+` one step up. Above 0 the steps are the ones the pane ladder already had (the mother box and the other
  * panes the room leaves out; PaneDensity.hideRung / up()); the score bar is the first `+` from 0 and the last `-` before 0 (the globe's
  * room no longer shows it, FloorMask `score: 'gone'`). Below 0 each `+` undoes the last step it can: the last unticked box is ticked again
  * (a group comes back exactly as it was before that `-`: a kind the player had unticked stays unticked, which `setTicked(group, true)` does by
- * remembering), then the time buttons come back, then the panel, then the highlight (the same item, with the same "+ stages" / "+ debris" /
- * "+ dead" state: `highlight.off()` hands back a snapshot that `highlight.restore(snapshot)` re-applies; a highlight the player turned on
+ * remembering), then the time buttons come back, then the panel, then the highlight (the same item, with the same Stages / Debris / Dead state: `highlight.off()` hands back a snapshot that `highlight.restore(snapshot)` re-applies; a highlight the player turned on
  * again meanwhile is left alone). A tapped dot shows the panel again by itself (RealSkyCard.setObject): its step is then
  * stale and skipped. The rails, the game message line and the page dots are never touched at any step.
  *
@@ -33,16 +32,16 @@
  * @property {() => object|null} mask                the FloorMask (extraRungGroups(), setAttributePane(), attributePaneShown())
  * @property {{isShown: () => boolean, setHidden: (hidden: boolean) => void}} panel   the object panel (shown = on screen and not hidden by a step)
  * @property {{isHidden: () => boolean, setHidden: (hidden: boolean) => void}} clock  the time buttons
- * @property {{ticked: () => string[], setTicked: (name: string, on: boolean) => void}} kinds  the key's boxes (the three groups and "reach"): `ticked()` lists the
+ * @property {{ticked: () => string[], setTicked: (name: string, on: boolean) => void}} kinds  the key's boxes (the four groups and "reach"): `ticked()` lists the
  *   ticked boxes that show, top to bottom in the order they are drawn; `setTicked(name, false)` unticks a box and remembers what was ticked in it,
  *   `setTicked(name, true)` brings that back (`globeStepsKinds` builds it)
  * @property {{isOn: () => boolean, off: () => *, restore: (snapshot: *) => void}} [highlight]  the Highlight menu: `isOn()` a menu highlight is on;
- *   `off()` turns it off and returns a snapshot of what it was (item, extras, "+ dead"); `restore(snapshot)` puts the same item back with that state
+ *   `off()` turns it off and returns a snapshot of what it was (item, extras, Dead); `restore(snapshot)` puts the same item back with that state
  */
 
 /**
  * The `kinds` dependency of GlobeSteps for the key (one function, so main.js and the tests build it the same way; Sky 33 review e). The boxes `-` and `+`
- * count are the three groups (a group is ONE box, open or closed) and "reach" last (`card.keyBoxes()`). A group is ticked while any of its kinds is;
+ * count are the four groups (a group is ONE box, open or closed) and "reach" last (`card.keyBoxes()`). A group is ticked while any of its kinds is;
  * `-` unticks it and remembers which were ticked, `+` brings exactly those back. The "military" mark is not one of them. "reach" is the orb's switch.
  * @param {{card: {keyBoxes: () => string[], groupState: (id: string) => string, setGroupTicked: (id: string, on: boolean) => void, refreshKinds: () => void},
  *   reachName: string, reach: () => {isEnabled: () => boolean, setEnabled: (on: boolean) => void}}} o `reach` is read at each call (the orb may not exist yet when this is built)
