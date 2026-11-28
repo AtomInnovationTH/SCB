@@ -4,7 +4,8 @@
  *
  *   mask:   a set of NORAD numbers -> one byte per catalogue row (1 = lit);
  *   fade:   every row that is not lit mixes `fade` (default 0.7) of the way toward Starlink's grey `#3f4a58`, in LINEAR light, the space
- *           the dot colour buffer is in. It is a mix, never a darkening: no channel goes below the lower of the dot's own and the grey's;
+ *           the dot colour buffer is in. It is a mix, no channel goes below the lower of the dot's own and the grey's; a `litLook` highlight (Sky 44)
+ *           then multiplies it by `HL_DIM` (a darkening) and lifts the lit rows toward white;
  *   names:  at most 8 (mouse) / 6 (touch) name boxes, placed greedily in the order given, never over each other, over a ring, or over the
  *           keep-out rectangle (the side panel).
  *
@@ -25,6 +26,15 @@ export const RING_CAP = 100;
 /** The ring's outer diameter, CSS px: mouse / touch (2 px in the kind's colour, 1 px dark outline). */
 export const HL_RING_PX = 16;
 export const HL_RING_PX_GLASS = 20;
+/**
+ * The `litLook` highlights (Sky 44, DECISIONS §116; every Highlight menu item, not the Starlink layers): a lit dot is drawn at least this big, CSS px
+ * (twice the base dot: mouse / touch), its colour lifted `HL_LIT_LIFT` of the way toward white in linear light (a group colour is used as is), and a faded
+ * dot's colour (the 70 % mix) is multiplied by `HL_DIM`.
+ */
+export const HL_LIT_PX = 4;
+export const HL_LIT_PX_GLASS = 6;
+export const HL_LIT_LIFT = 0.35;
+export const HL_DIM = 0.5;
 /** A name box's height, CSS px (the hover label's 12 px text, 3 px padding), and the gap between a ring and its name. */
 export const NAME_BOX_H = 22;
 export const NAME_GAP = 6;
@@ -117,19 +127,41 @@ export function groupIndexOf(rows, groups) {
 }
 
 /**
- * One row's colour into `out` (3 floats a row, linear) from `src`: a lit row keeps its colour, any other is faded. A group's `color` replaces the
- * colour of its lit STARLINK rows only (the one exception to "highlight, don't recolour").
+ * One row's colour into `out` (3 floats a row, linear) from `src`: a lit row keeps its own colour (lifted toward white by `o.lift`, default 0), any
+ * other is faded then multiplied by `o.dim` (default 1). A group's `color` replaces the colour of a lit row whose kind is in `o.kinds` (a byte per class
+ * number, 1 = a group colour may paint this kind; default: Starlink only. A group colour is how a highlight with groups (DECISIONS §116 row 2, which
+ * replaced "highlight, don't recolour") tells them apart: it paints the kinds the highlight's `groupKinds` lists).
  * @param {Float32Array} out @param {Float32Array} src @param {number} i row @param {boolean} lit
- * @param {{fade:number, grey:number[], cls:Uint8Array, starlinkCls:number, groupIdx:(Int16Array|null), groupRgb:(Array<number[]|null>|null)}} o
+ * @param {{fade:number, grey:number[], cls:Uint8Array, starlinkCls:number, groupIdx:(Int16Array|null), groupRgb:(Array<number[]|null>|null), lift?:number, dim?:number, kinds?:(Uint8Array|null)}} o
  */
 export function rowColourInto(out, src, i, lit, o) {
   const k = 3 * i;
   if (lit) {
     const gi = o.groupIdx;
-    const rgb = gi !== null && o.groupRgb && o.cls[i] === o.starlinkCls && gi[i] >= 0 ? o.groupRgb[gi[i]] : null;
+    const rgb = gi !== null && o.groupRgb && groupKindOn(o, o.cls[i]) && gi[i] >= 0 ? o.groupRgb[gi[i]] : null;
     if (rgb) { out[k] = rgb[0]; out[k + 1] = rgb[1]; out[k + 2] = rgb[2]; }
-    else { out[k] = src[k]; out[k + 1] = src[k + 1]; out[k + 2] = src[k + 2]; }
-  } else fadeInto(out, k, src[k], src[k + 1], src[k + 2], o.fade, o.grey);
+    else {
+      const lift = o.lift || 0, r = src[k], g = src[k + 1], b = src[k + 2];
+      out[k] = r + (1 - r) * lift; out[k + 1] = g + (1 - g) * lift; out[k + 2] = b + (1 - b) * lift;
+    }
+  } else {
+    fadeInto(out, k, src[k], src[k + 1], src[k + 2], o.fade, o.grey);
+    const dim = o.dim === undefined ? 1 : o.dim;
+    if (dim !== 1) { out[k] *= dim; out[k + 1] *= dim; out[k + 2] *= dim; }
+  }
+}
+
+/** Whether a group's colour may paint a lit row of class `c` under opts `o` (`o.kinds`; absent = Starlink only). Page 1's painter and the ring colour ask here too. */
+export function groupKindOn(o, c) {
+  return o.kinds ? o.kinds[c] === 1 : c === o.starlinkCls;
+}
+
+/** The kind mask for `groupKinds` (key kind names): a byte per entry of `classNames`, 1 = listed. Absent or not an array = null (Starlink only). @param {string[]|undefined} kinds @param {string[]} classNames @returns {Uint8Array|null} */
+export function kindMask(kinds, classNames) {
+  if (!Array.isArray(kinds)) return null;
+  const m = new Uint8Array(classNames.length);
+  classNames.forEach((n, c) => { if (kinds.includes(n)) m[c] = 1; });
+  return m;
 }
 
 /**

@@ -36,7 +36,7 @@ import { StorageKeys } from '../core/StorageKeys.js';
 import { LOOK_IDS, buildLook, ringTextureBytes, dotTextureBytes, lookFromSearch, installSkyLookHooks, measureClutter } from './SkyLook.js';
 import { devGlareB } from '../core/DevHost.js';
 import {
-  FADE_DEFAULT, NAMES_MAX, NAMES_MAX_GLASS, RING_CAP, HL_RING_PX, HL_RING_PX_GLASS, NAME_BOX_H, NAME_GAP, STACK_GAP, stackHeight, nameWidthPx, linearRgb, greyLinear, fadedHex,
+  FADE_DEFAULT, NAMES_MAX, NAMES_MAX_GLASS, RING_CAP, HL_RING_PX, HL_RING_PX_GLASS, HL_LIT_PX, HL_LIT_PX_GLASS, HL_LIT_LIFT, HL_DIM, kindMask, groupKindOn, NAME_BOX_H, NAME_GAP, STACK_GAP, stackHeight, nameWidthPx, linearRgb, greyLinear, fadedHex,
   maskOf, litIndexes, groupIndexOf, fillHighlightColours, rowColourInto, placeNames, sideOffset, smoothSpeed, readableNext,
 } from './SkyHighlight.js';
 
@@ -194,7 +194,7 @@ export class RealSkyLayer {
     this._hoverShown = { ring: false, label: false, rx: NaN, ry: NaN, lx: NaN, ly: NaN };   // last written ring / label state: a style is written only on change
     this._cursorOn = false;
     // floor 4 look (lane sky-look-1121; DECISIONS §83 row 1: variant 'b' is the game's look on every host). Variant '0' = the old fixed-size
-    // dots, the base scene built exactly as before; the other variants add Points beside it (one per dot size, one for rings) and hide the
+    // dots, the base scene built exactly as before; the other variants add Points beside it (one per dot size, one per lit size, one for rings) and hide the
     // original. Dev host only: `?look=<id>`, `window.__skyLook(id)`, `window.__skyLookStats()` switch it for comparing.
     const lookLoc = deps.location !== undefined ? deps.location : globalThis.location;
     this._lookWant = lookFromSearch(lookLoc);   // the variant to build when the data arrives (DEFAULT_LOOK 'b' on a public host)
@@ -206,7 +206,7 @@ export class RealSkyLayer {
     this._lookData = null;              // buildLook() of the current variant (also made for '0' when a stat is asked)
     this._lookGlass = null;
     this._lookBaseCol = null;           // today's per-row colours (never changed)
-    this._lookGroups = [];              // [{size, pts, geo, idx}] sorted by size; rings last
+    this._lookGroups = [];              // [{size, pts, geo, idx}] sorted by size, then the lit Points ({lit: true}, Sky 44), rings last
     this._lookRing = null;
     this._lookTex = null;
     this._lookTexs = [];                // the round-dot maps of the look's bigger Points
@@ -290,6 +290,7 @@ export class RealSkyLayer {
     this._hlAttr = null;                // its BufferAttribute (set on every dot Points while the fade shows)
     this._hlHide = null;                // Uint8Array(N) of the rows hidden from the dot buffer (hideBase), or null
     this._hlGroupIdx = null; this._hlGroupRgb = null; this._hlGroupHex = null;
+    this._hlKindOpts = { kinds: null, starlinkCls: CLS_STARLINK };   // which kinds a group's colour may paint (`groupKinds`; kinds null = Starlink only)
     this._hlGrey = greyLinear();
     this._hlFaded = null;               // page 1: each kind's faded canvas colour
     this._hlOverlay = null;
@@ -842,8 +843,8 @@ export class RealSkyLayer {
       }
     } else {
       // A highlight (E4): every row is still drawn once, Starlink first inside each pass; the faded rows go first in their faded colour, the
-      // lit rows (and the selected one) last in the kind's own colour, so a lit dot is never under a faded one.
-      const mask = this._hlMask, gi = this._hlGroupIdx, gh = this._hlGroupHex;
+      // lit rows (and the selected one) last in the kind's own colour (a group's colour on the kinds the highlight's `groupKinds` allows, Starlink only by default), so a lit dot is never under a faded one.
+      const mask = this._hlMask, gi = this._hlGroupIdx, gh = this._hlGroupHex, kopts = this._hlKindOpts;
       for (let pass = 0; pass < 2; pass++) {
         for (let o = 0; o < CLASS_COLORS.length; o++) {
           const c = (o + CLS_STARLINK) % CLASS_COLORS.length;
@@ -855,7 +856,7 @@ export class RealSkyLayer {
             if (cls[i] !== c || sx[i] !== sx[i]) continue;
             const lit = mask[i] === 1 || i === sel;
             if (lit !== (pass === 1)) continue;
-            if (pass === 1 && c === CLS_STARLINK && gi !== null) {   // a group's colour on its lit Starlink rows
+            if (pass === 1 && gi !== null && groupKindOn(kopts, c)) {   // a group's colour on its lit rows of the kinds it may paint
               const want = gi[i] >= 0 && gh[gi[i]] ? gh[gi[i]] : own;
               if (want !== cur) { g.fillStyle = want; cur = want; }
             }
@@ -927,6 +928,7 @@ export class RealSkyLayer {
     // nearer centre wins); a dot of today's size picks exactly as before (centre distance). null = no look
     const lp = this._lookData && this._lookData.id !== '0' ? this._lookData.px : null;
     const lb = this._lookGlass ? DOT_PX_GLASS : DOT_PX;
+    const lm = lp !== null ? this._hlGlobeMask() : null, litPx = lm !== null && this._litLook() ? this._litPx() : 0;   // `litLook`: a lit dot is hit on its lit size
     for (let i = 0; i < N; i++) {
       if (hide[cls[i]] === 1 && !this._shownAt(i)) continue;   // a switched-off kind is not drawn, so it is not pickable (a lit row of a Starlink layer is: `showHidden`)
       if (hh !== null && hh[i] === 1) continue;        // nor is a row a highlight's overlay draws instead (hideBase)
@@ -937,7 +939,10 @@ export class RealSkyLayer {
       const sy = (-(m[1] * px + m[5] * py + m[9] * pz + m[13]) / w * 0.5 + 0.5) * H;
       const dx = sx - x, dy = sy - y;
       let d = dx * dx + dy * dy;
-      if (lp !== null && lp[i] > lb) { const e = Math.sqrt(d) - (lp[i] - lb) * 0.5; d = e > 0 ? e * e : d * 1e-6; }
+      if (lp !== null) {
+        const sz = litPx > 0 && lm[i] === 1 ? Math.max(lp[i], litPx) : lp[i];
+        if (sz > lb) { const e = Math.sqrt(d) - (sz - lb) * 0.5; d = e > 0 ? e * e : d * 1e-6; }
+      }
       if (d > bd) continue;
       // behind Earth? the camera-to-dot segment enters the sphere before it reaches the dot
       const ex = px - cp.x, ey = py - cp.y, ez = pz - cp.z;
@@ -1376,7 +1381,7 @@ export class RealSkyLayer {
   /** The variant now drawn ('0' = the old fixed-size dots, also before the data loads; 'b' the default once it has). */
   lookId() { return this._lookId; }
 
-  /** The look's Points (one per dot size, the ring Points last), for probes and tests. */
+  /** The look's Points (one per dot size, then the lit Points `real-sky-lit-<size>`, then the ring Points, which stay last), for probes and tests. */
   lookPoints() { return this._lookGroups.map((g) => g.pts); }
 
   /**
@@ -1429,6 +1434,29 @@ export class RealSkyLayer {
       pts.name = `real-sky-look-${size}`;
       this._lookGroups.push({ size, pts, geo, idx });
     });
+    // the lit Points (Sky 44, a `litLook` highlight): one per distinct lit size, always built and empty without such a highlight. A lit size can equal a
+    // look size, so these are marked `lit` and kept out of `_lookReindex`'s size map; drawn after every size Points, before the rings (the last group).
+    const litPx = glass ? HL_LIT_PX_GLASS : HL_LIT_PX;
+    const litSizes = [...new Set(sizes.map((s) => Math.max(s, litPx)))].sort((a, b) => a - b);
+    litSizes.forEach((size, k) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', this._posAttr);
+      geo.setAttribute('color', colAttr);
+      const idx = new THREE.BufferAttribute(new Uint32Array(N), 1);
+      geo.setIndex(idx);
+      geo.setDrawRange(0, 0);
+      const tex = new THREE.DataTexture(dotTextureBytes(32, size), 32, 32, THREE.RGBAFormat);
+      tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+      tex.needsUpdate = true;
+      this._lookTexs.push(tex);
+      const mat = new THREE.PointsMaterial({ size, sizeAttenuation: false, vertexColors: true, depthWrite: false, transparent: true, map: tex, alphaTest: 0.02 });
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      pts.renderOrder = Constants.RENDER_ORDER.SPACECRAFT_TRANSPARENT + 0.001 * (sizes.length + k + 1);   // after every size Points
+      pts.visible = false;
+      pts.name = `real-sky-lit-${size}`;
+      this._lookGroups.push({ size, pts, geo, idx, lit: true });
+    });
     if (data.ringCol) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', this._posAttr);
@@ -1460,7 +1488,9 @@ export class RealSkyLayer {
     const data = this._lookData;
     if (!data || !this._cls || this._lookGroups.length === 0) return;
     const N = this._rows.length, cls = this._cls, hide = this._hideCls, hh = this._hlHide, lm = this._hlGlobeMask(), sel = this._selected;
-    const bySize = new Map(this._lookGroups.filter((g) => !g.ring).map((g) => [g.size, g]));
+    const bySize = new Map(this._lookGroups.filter((g) => !g.ring && !g.lit).map((g) => [g.size, g]));
+    const litBy = new Map(this._lookGroups.filter((g) => g.lit).map((g) => [g.size, g]));
+    const litLook = lm !== null && this._litLook(), litPx = this._litPx();
     const counts = new Map();
     for (const g of this._lookGroups) counts.set(g, 0);
     const put = (g, i) => { const n = counts.get(g); g.idx.array[n] = i; counts.set(g, n + 1); };
@@ -1470,7 +1500,7 @@ export class RealSkyLayer {
       for (let i = 0; i < N; i++) {
         if ((cls[i] === CLS_STARLINK) !== sl || (hide[cls[i]] === 1 && i !== sel && !this._shownAt(i)) || (hh !== null && hh[i] === 1)) continue;
         if (lm !== null && (lm[i] === 1) !== litPass) continue;   // a highlight: the faded rows first, the lit ones over them
-        put(bySize.get(data.px[i]), i);
+        put(litLook && litPass ? litBy.get(Math.max(data.px[i], litPx)) : bySize.get(data.px[i]), i);   // `litLook`: a lit row in its own, bigger Points
         if (this._lookRing && data.ring[i]) put(this._lookGroups[this._lookGroups.length - 1], i);
       }
     }
@@ -1638,6 +1668,12 @@ export class RealSkyLayer {
   /** The mask the globe's dot order and colours use (null when no highlight draws on the globe). */
   _hlGlobeMask() { return this._hl && this._hlMask && this._hl.stage !== 'chart' ? this._hlMask : null; }
 
+  /** True when the highlight on carries `litLook` (Sky 44: lit dots bigger and lifted, the rest dimmer); absent = today's look exactly. */
+  _litLook() { return !!this._hl && this._hl.litLook === true; }
+
+  /** The smallest a lit dot is drawn, px: twice the base dot (4 mouse / 6 touch). */
+  _litPx() { return (this._lookGlass !== null ? this._lookGlass : this._isGlass()) ? HL_LIT_PX_GLASS : HL_LIT_PX; }
+
   /**
    * Whether row i is drawn on the globe as far as the key's ticks go: its kind is shown, or the highlight on says `showHidden` (the Starlink layers, Sky 37) and
    * the row is lit. The one copy of that rule: every globe site that skips a hidden kind asks here. A faded row of a hidden kind stays hidden; the ticks are never touched.
@@ -1666,6 +1702,7 @@ export class RealSkyLayer {
     this._hlGroupIdx = groupIndexOf(rows, h.groups);
     this._hlGroupRgb = this._hlGroupIdx ? h.groups.map((g) => (g && g.color ? linearRgb(g.color) : null)) : null;
     this._hlGroupHex = this._hlGroupIdx ? h.groups.map((g) => (g && g.color ? g.color : null)) : null;
+    this._hlKindOpts.kinds = kindMask(h.groupKinds, CLASS_NAMES);
     // the names: the rows of `names` (its order is the priority) that are lit
     const rowsOf = [], text = [];
     if (h.names) for (const [norad, label] of h.names) { const r = this.rowOf(norad); if (r >= 0 && mask[r] === 1) { rowsOf.push(r); text.push(String(label)); } }
@@ -1707,7 +1744,8 @@ export class RealSkyLayer {
       this._hlAttr = new THREE.BufferAttribute(this._hlCol, 3);
       this._hlAttr.setUsage(THREE.DynamicDrawUsage);
     }
-    this._hlOpts = { fade: this._hl.fade, grey: this._hlGrey, selected: this._selected, cls: this._cls, starlinkCls: CLS_STARLINK, groupIdx: this._hlGroupIdx, groupRgb: this._hlGroupRgb };
+    const look = this._hl.litLook === true;
+    this._hlOpts = { fade: this._hl.fade, grey: this._hlGrey, selected: this._selected, cls: this._cls, starlinkCls: CLS_STARLINK, groupIdx: this._hlGroupIdx, groupRgb: this._hlGroupRgb, kinds: this._hlKindOpts.kinds, lift: look ? HL_LIT_LIFT : 0, dim: look ? HL_DIM : 1 };
     fillHighlightColours(this._hlCol, this._hlSource(), this._hlMask, this._hlOpts);
     this._hlAttr.needsUpdate = true;
     this._hlColOn = true;
@@ -1899,10 +1937,10 @@ export class RealSkyLayer {
    */
   litBoxes() { return this._hlLitBox; }
 
-  /** The kind's colour for a lit row's ring (a Starlink group's own colour when it has one). */
+  /** The kind's colour for a lit row's ring (a group's own colour when it has one and the highlight's `groupKinds` allows the kind; Starlink only by default). */
   _hlRingColour(row) {
     const gi = this._hlGroupIdx;
-    if (gi !== null && this._cls[row] === CLS_STARLINK && gi[row] >= 0 && this._hlGroupHex[gi[row]]) return this._hlGroupHex[gi[row]];
+    if (gi !== null && groupKindOn(this._hlKindOpts, this._cls[row]) && gi[row] >= 0 && this._hlGroupHex[gi[row]]) return this._hlGroupHex[gi[row]];
     return CLASS_COLORS[this._cls[row]] || '#ffffff';
   }
 

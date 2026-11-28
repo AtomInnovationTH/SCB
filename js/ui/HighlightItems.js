@@ -3,7 +3,7 @@
  * docs/research/2026-11-floor4-highlight.md §3). Pure: no DOM, no scene. Built from `layer.catalogue()` (data/sky.json) and
  * `layer.highlights()` (data/highlights.json); RealSkyCard draws them and hands `toHighlight(item)` to `layer.setHighlight`.
  *
- *   Famous             the hand list of data/highlights.json, one object or group a row, its plain line beside the name;
+ *   Famous             the hand list of data/highlights.json, one object or group a row, its plain line beside the name; a group has its own colour, a station one name;
  *   Country            the country picked in the dropdown in its header (Sky 34 E; default the menu language's country, else United States;
  *                      flag -> GCAT State codes): its working, dead, "satellite" and unknown objects, Starlink left out, listed by kind with the
  *                      biggest named; the "Also light" buttons Stages and Debris add those kinds;
@@ -11,6 +11,9 @@
  *                      left out; Sky 34 E, not SkyLook's `isHeavyRow`): all of them lit, the heaviest 25 listed grouped by family.
  *   Families           Navigation, Weather, Internet fleets, Spy satellites (the catalogue's `fam` column), People on board (data/highlights.json
  *                      `crew`): working ones lit first, the "Also light" button Dead adds the rest (Sky 33, DECISIONS §105 rows 1-3; Sky 42 §114 row 4).
+ *
+ * Sky 44 (DECISIONS §116): every item here sets `litLook` (the layer draws its dots bigger and brighter and the rest dimmer); a named group of a family or
+ * of Famous has a cool colour of its own (GROUP_COLOURS) and no name on a satellite; a station is named once ("ISS", "Tiangong").
  *
  * Nothing here is made up: names, masses and owners are the catalogue's; a row with no mass says nothing about mass.
  *
@@ -122,23 +125,59 @@ function firstIn(cat, norads) {
 }
 
 /**
- * Famous: one row per entry of data/highlights.json `famous`, in the file's order.
+ * The colours of a Highlight item's named groups (Sky 44, owner 2026-11-28, DECISIONS §116 row 2): cool only (a warm dot means removable), in row
+ * order; a sixth group reuses from the start. A group's colour is on its dots and rings and on the swatch beside its name in the panel list.
+ */
+export const GROUP_COLOURS = ['#5fd7c8', '#9aa6ff', '#d2b3ff', '#8fe39a', '#7fc8ff'];
+export const groupColour = (i) => GROUP_COLOURS[((i % GROUP_COLOURS.length) + GROUP_COLOURS.length) % GROUP_COLOURS.length];
+
+/** The key kinds a group colour may paint (the layer reads `groupKinds`): a family's working and no-status satellites (a dead one added with "Dead" keeps its warm colour). */
+const FAMILY_GROUP_KINDS = ['working', 'satellite'];
+const FAMOUS_GROUP_KINDS = ['working', 'satellite', 'starlink'];
+
+/**
+ * The space stations of the Famous list (data/highlights.json `crew.stations`: ISS, Tiangong) by NORAD number: Map norad -> the station's plain name
+ * ("ISS", "Tiangong"; Sky 44, DECISIONS §116 row 3: one name per station, never "ISS (ZARYA)"). Empty without `hl`.
+ * @param {{famous?:Array, crew?:{stations?:string[]}}|null} hl
+ * @returns {Map<number, string>}
+ */
+export function stationNames(hl) {
+  const m = new Map();
+  if (!hl || !hl.crew || !Array.isArray(hl.crew.stations) || !Array.isArray(hl.famous)) return m;
+  for (const id of hl.crew.stations) {
+    const f = hl.famous.find((x) => x.id === id);
+    if (!f) continue;
+    const name = shortName(f.id, f.label, f.short);
+    for (const n of f.norads || []) m.set(n, name);
+  }
+  return m;
+}
+
+/**
+ * Famous: one row per entry of data/highlights.json `famous`, in the file's order. A single object and a station are named on the globe (one name per
+ * station); an entry of several objects that is not a station (GPS, the oldest Starlinks) is a group: its own cool colour, no name (Sky 44).
  * @param {{rows:Array[], fields:string[], snapshotUtc:string}} cat @param {{famous:Array}} hl
  */
 export function buildFamous(cat, hl) {
   if (!cat || !hl || !Array.isArray(hl.famous)) return null;
-  const norads = new Set(), names = new Map(), rows = [];
+  const norads = new Set(), names = new Map(), rows = [], groups = [];
+  const stations = stationNames(hl);
   for (const f of hl.famous) {
     const ns = (f.norads || []).filter((n) => byNorad(cat).has(n));
     if (ns.length === 0) continue;
     for (const n of ns) norads.add(n);
-    names.set(ns[0], shortName(f.id, f.label, f.short));
-    rows.push({ key: f.id, label: f.label, short: shortName(f.id, f.label, f.short), sub: f.line || '', norads: ns, first: ns[0], count: ns.length });
+    const short = shortName(f.id, f.label, f.short);
+    const row = { key: f.id, label: f.label, short, sub: f.line || '', norads: ns, first: ns[0], count: ns.length };
+    if (ns.length > 1 && !stations.has(ns[0])) {
+      row.color = groupColour(groups.length);
+      groups.push({ color: row.color, norads: ns });
+    } else names.set(ns[0], short);
+    rows.push(row);
   }
   if (rows.length === 0) return null;
   return {
     id: ID_FAMOUS, title: 'Famous', count: rows.length, header: `Famous \u00b7 ${rows.length}`, credit: creditLine(cat),
-    honesty: '', rows, norads, names, litCount: norads.size,
+    honesty: '', rows, norads, names, litCount: norads.size, litLook: true, groups, groupKinds: FAMOUS_GROUP_KINDS,
   };
 }
 
@@ -226,14 +265,24 @@ export function buildCountry(cat, hl, flag, extras = {}) {
   const groups = COUNTRY_KINDS.map((k) => ({ k, list: r.sats.filter((x) => x[c.cls] === k.cls) })).filter((g) => g.list.length > 0);
   for (const { list } of groups) for (const x of list) norads.add(x[c.norad]);
   // names: the biggest of each kind first, then the second of each, so a few names cover every kind (the layer shows 8 on a mouse, 6 on touch)
+  // a station is named once (Sky 44, §116 row 3: "ISS", "Tiangong"); its other pieces get no name and do not use up a place
+  const stations = stationNames(hl), stationDone = new Set();
+  const nameOf = (x) => stations.get(x[c.norad]) || displayName(hl, x[c.norad], x[c.name]);
   for (let rank = 0; names.size < COUNTRY_NAMES_MAX && groups.some((g) => g.list.length > rank); rank++) {
-    for (const g of groups) if (rank < g.list.length && names.size < COUNTRY_NAMES_MAX) names.set(g.list[rank][c.norad], displayName(hl, g.list[rank][c.norad], g.list[rank][c.name]));
+    for (const g of groups) {
+      if (rank >= g.list.length || names.size >= COUNTRY_NAMES_MAX) continue;
+      const x = g.list[rank], st = stations.get(x[c.norad]);
+      if (st) { if (stationDone.has(st)) continue; stationDone.add(st); }
+      names.set(x[c.norad], nameOf(x));
+    }
   }
   for (const g of groups) {
     const big = g.list[0];
     const kg = big[c.massKg] != null ? ` (${fmtInt(big[c.massKg])} kg)` : '';
+    // the catalogue has only some modules of a station, each with its own mass: a station piece is "a piece of the ISS", never the station's weight
+    const bigName = stations.has(big[c.norad]) ? `a piece of the ${stations.get(big[c.norad])}` : nameOf(big);
     rows.push({
-      key: `kind-${g.k.cls}`, label: `${fmtInt(g.list.length)} ${g.list.length === 1 ? g.k.one : g.k.many}`, sub: `biggest: ${displayName(hl, big[c.norad], big[c.name])}${kg}`,
+      key: `kind-${g.k.cls}`, label: `${fmtInt(g.list.length)} ${g.list.length === 1 ? g.k.one : g.k.many}`, sub: `biggest: ${bigName}${kg}`,
       norads: g.list.map((x) => x[c.norad]), first: big[c.norad], count: g.list.length,
     });
   }
@@ -247,7 +296,7 @@ export function buildCountry(cat, hl, flag, extras = {}) {
   }
   return {
     id: ID_COUNTRY, title: 'Country', flag, choices: countryChoices(hl), count: norads.size, header: `${country.name} \u00b7 ${fmtInt(norads.size)}`, country, credit: creditLine(cat),
-    honesty: '', rows, also, norads, names, litCount: norads.size, extras: { stages: extras.stages === true, debris: extras.debris === true },
+    honesty: '', rows, also, norads, names, litCount: norads.size, extras: { stages: extras.stages === true, debris: extras.debris === true }, litLook: true,
   };
 }
 
@@ -263,38 +312,53 @@ export function heavyRows(cat, hidden = []) {
 }
 
 /**
- * Heaviest: all heavy objects of the shown kinds lit; the list is the heaviest 25 grouped by family (the name), each row with its kg. An empty
- * item (every kind unticked) is still an item: the card rebuilds it when a tick changes.
- * @param {object} cat @param {string[]} [hidden] the kinds unticked in the key
+ * Heaviest: all heavy objects of the shown kinds lit; the list is the heaviest 25 grouped by family (the name), each row with its kg. A station's
+ * pieces are ONE row named "ISS" or "Tiangong" (Sky 44, DECISIONS §116 row 3; needs `hl`) holding all its lit pieces, its hover "station, N pieces, the
+ * heaviest X kg" (the catalogue has only some modules, so no line is the station's weight). Rows go heaviest first: a station by the sum of its pieces'
+ * masses, any other row by its heaviest piece. An empty item (every kind unticked) is still an item:
+ * the card rebuilds it when a tick changes.
+ * @param {object} cat @param {string[]} [hidden] the kinds unticked in the key @param {object|null} [hl] data/highlights.json (the station names)
  */
-export function buildHeaviest(cat, hidden = []) {
+export function buildHeaviest(cat, hidden = [], hl = null) {
   if (!cat) return null;
   const c = columns(cat);
   const heavy = heavyRows(cat, hidden);
   const norads = new Set(heavy.map((r) => r[c.norad]));
+  const stations = stationNames(hl);
   const groups = [];
   for (const r of heavy.slice(0, HEAVY_LIST_TOP)) {
-    let g = groups.find((x) => x.name === r[c.name]);
-    if (!g) { g = { name: r[c.name], cls: r[c.cls], list: [] }; groups.push(g); }
-    g.list.push(r);
+    const st = stations.get(r[c.norad]);
+    const name = st || r[c.name];
+    let g = groups.find((x) => x.name === name && !!x.station === !!st);
+    if (!g) {
+      g = { name, cls: r[c.cls], list: [], station: !!st };
+      // a station row holds every piece of that station in the lit set, not only those in the top 25 (the hover counts them)
+      if (st) g.list = heavy.filter((x) => stations.get(x[c.norad]) === st);
+      groups.push(g);
+    }
+    if (!st) g.list.push(r);
   }
+  // heaviest first: a station by the sum of its pieces' masses, any other row by its heaviest piece (ties: lower first NORAD); `list` is already heaviest first
+  for (const g of groups) g.weight = g.station ? g.list.reduce((s, x) => s + x[c.massKg], 0) : g.list[0][c.massKg];
+  groups.sort((a, b) => (b.weight - a.weight) || (a.list[0][c.norad] - b.list[0][c.norad]));
   const rows = [], names = new Map();
   for (const g of groups) {
-    const hi = g.list[0][c.massKg], lo = g.list[g.list.length - 1][c.massKg];
-    const kg = `${fmtInt(hi)} kg`;   // Sky 34 I (owner 11-25, no number ranges): the group's heaviest; `lo` no longer shown
-    void lo;
+    const hi = g.list[0][c.massKg];
+    const kg = `${fmtInt(hi)} kg`;   // Sky 34 I (owner 11-25, no number ranges): the group's heaviest
     const kind = g.cls === CLS_STAGE ? 'stage' : g.cls === CLS_DEAD ? 'dead sat' : g.cls === CLS_DEBRIS ? 'debris' : g.cls === CLS_SATELLITE ? 'no-status sat' : g.cls === CLS_WORKING ? 'working sat' : 'object';   // Sky 32: "no report" is the key's word for this kind; Sky 34 E: "sat"
     const n = g.list.length;
     const kindMany = `${kind}s`;
+    const label = g.station ? String(g.name) : n > 1 ? `${g.name} \u00d7 ${n}` : String(g.name);
+    // a station's hover never gives one module's mass or a sum as the station's weight: the catalogue has only some of its modules
     rows.push({
-      key: `heavy-${g.list[0][c.norad]}`, label: n > 1 ? `${g.name} \u00d7 ${n}` : String(g.name), sub: `${kg} \u00b7 ${n > 1 && kind !== 'debris' ? kindMany : kind}`,
+      key: `heavy-${g.list[0][c.norad]}`, label, sub: g.station ? `station, ${n} ${n === 1 ? 'piece' : 'pieces'}, the heaviest ${kg}` : `${kg} \u00b7 ${n > 1 && kind !== 'debris' ? kindMany : kind}`,
       norads: g.list.map((x) => x[c.norad]), first: g.list[0][c.norad], count: n,
     });
-    names.set(g.list[0][c.norad], n > 1 ? `${g.name} \u00d7 ${n}` : String(g.name));
+    names.set(g.list[0][c.norad], label);
   }
   return {
     id: ID_HEAVY, title: 'Heaviest', count: heavy.length, header: `Heaviest \u00b7 ${fmtInt(heavy.length)} over ${fmtInt(HEAVY_KG)} kg`, credit: creditLine(cat),
-    honesty: '', rows, norads, names, litCount: norads.size,
+    honesty: '', rows, norads, names, litCount: norads.size, litLook: true,
   };
 }
 
@@ -311,7 +375,7 @@ export function buildHeaviest(cat, hidden = []) {
 export function buildItems(cat, hl, flag, extras, opts = {}) {
   if (!cat || !Array.isArray(cat.rows)) return [];
   const joined = typeof opts.joined === 'boolean' ? opts.joined : cat.statusJoined !== false;
-  return [buildFamous(cat, hl), flag ? buildCountry(cat, hl, flag, extras) : null, buildHeaviest(cat, opts.hidden || []), ...buildFamilies(cat, hl, { joined, famDead: opts.famDead || null }),
+  return [buildFamous(cat, hl), flag ? buildCountry(cat, hl, flag, extras) : null, buildHeaviest(cat, opts.hidden || [], hl), ...buildFamilies(cat, hl, { joined, famDead: opts.famDead || null }),
     ...buildStarlinkItems(cat, { slYear: opts.slYear, slPlan: opts.slPlan })].filter(Boolean);
 }
 
@@ -396,15 +460,19 @@ function buildCodeFamily(cat, def, byCode, joined, dead) {
   const rest = joined ? members.filter((r) => r[c.cls] !== CLS_WORKING) : [];
   const on = joined && rest.length > 0 && dead === true;
   const lit = on ? [...working, ...rest] : working;
-  const names = new Map(), rows = [];
+  const names = new Map(), rows = [], groups = [];
   const isRest = new Set(rest.map((r) => r[c.norad]));
-  /** A list row for a group of lit rows: the working ones first, then the rest. */
-  const pushRow = (key, label, note, list) => {
+  /**
+   * A list row for a group of lit rows: the working ones first, then the rest. `colorAt` = the group's place in the family's own order (not among the rows
+   * that happen to be lit, so Dead and a country keep the colours); undefined = "Other ...": no colour. No name on the globe (Sky 44, §116 row 2).
+   */
+  const pushRow = (key, label, note, list, colorAt) => {
     if (list.length === 0) return;
     const ordered = [...list.filter((r) => !isRest.has(r[c.norad])), ...list.filter((r) => isRest.has(r[c.norad]))];
     // Sky 34 (owner 11-25, the 150 px panel): the count is in the hover, not the name
-    rows.push({ key, label, sub: note ? `${note} \u00b7 ${fmtInt(ordered.length)}` : fmtInt(ordered.length), norads: ordered.map((r) => r[c.norad]), first: ordered[0][c.norad], count: ordered.length });
-    names.set(ordered[0][c.norad], label);
+    const row = { key, label, sub: note ? `${note} \u00b7 ${fmtInt(ordered.length)}` : fmtInt(ordered.length), norads: ordered.map((r) => r[c.norad]), first: ordered[0][c.norad], count: ordered.length };
+    if (colorAt !== undefined) { row.color = groupColour(colorAt); groups.push({ color: row.color, norads: row.norads }); }
+    rows.push(row);
   };
   if (def.by === 'state') {
     // the top countries by their members (all of them, so the rows do not change with Dead), then "Other countries"
@@ -412,11 +480,11 @@ function buildCodeFamily(cat, def, byCode, joined, dead) {
     for (const r of members) { const k = c.state >= 0 && r[c.state] >= 0 ? stateKey(cat.states[r[c.state]]) : ''; tally.set(k, (tally.get(k) || 0) + 1); }
     const top = [...tally.entries()].filter(([k]) => k !== '').sort((a, b) => (b[1] - a[1]) || stateName(a[0]).localeCompare(stateName(b[0]))).slice(0, COUNTRY_TOP).map(([k]) => k);
     const keyOf = (r) => (c.state >= 0 && r[c.state] >= 0 ? stateKey(cat.states[r[c.state]]) : '');
-    for (const k of top) pushRow(`state-${k}`, stateName(k), k === 'RU' ? 'Russia, with the old Soviet Union' : `run by ${stateName(k)}`, lit.filter((r) => keyOf(r) === k));
+    top.forEach((k, i) => pushRow(`state-${k}`, stateName(k), k === 'RU' ? 'Russia, with the old Soviet Union' : `run by ${stateName(k)}`, lit.filter((r) => keyOf(r) === k), i));
     pushRow('state-other', 'Other countries', 'every other country, and those the catalogue does not name', lit.filter((r) => !top.includes(keyOf(r))));
   } else {
     const fi = (cat.fields || []).indexOf('fam');
-    for (const [code, label, note] of def.rows) pushRow(`fam-${code}`, label, note, lit.filter((r) => r[fi] === code));
+    def.rows.forEach(([code, label, note], i) => pushRow(`fam-${code}`, label, note, lit.filter((r) => r[fi] === code), /^Other/.test(label) ? undefined : i));
   }
   // "Also light:" Dead (owner 2026-11-28, DECISIONS §114 row 4): a button above the list, not a list row; off, the hover says what it adds (§108 row 10)
   const also = [];
@@ -426,6 +494,7 @@ function buildCodeFamily(cat, def, byCode, joined, dead) {
     id: def.id, title: def.title, group: 'families', family: true, count: working.length, all: members.length, joined,
     header: `${def.title} \u00b7 ${fmtInt(norads.size)} of ${fmtInt(members.length)} shown`, tag: def.tag, credit: creditLine(cat), honesty: def.honesty,
     rows, also, norads, names, litCount: norads.size, working: working.map((r) => r[c.norad]), rest: rest.map((r) => r[c.norad]), famDead: on,
+    litLook: true, ...(groups.length > 0 ? { groups, groupKinds: FAMILY_GROUP_KINDS } : {}),
   };
 }
 
@@ -460,7 +529,7 @@ function buildCrew(cat, hl) {
   return {
     id: ID_FAM_CREW, title: 'People', group: 'families', family: true, noCount: true, count: norads.size, all: norads.size, joined: false,
     header: `People \u00b7 ${parts.join(', ')}`, tag: `The two space stations with people living on them, and the crew ships docked to them on ${date}.`,
-    credit: creditLine(cat), honesty: '', rows, norads, names, litCount: norads.size, working: [...norads], rest: [], famDead: false,
+    credit: creditLine(cat), honesty: '', rows, norads, names, litCount: norads.size, working: [...norads], rest: [], famDead: false, litLook: true,
   };
 }
 
@@ -557,10 +626,12 @@ export function buildStarlinkItems(cat, o = {}) {
   return items;
 }
 
-/** What `layer.setHighlight` takes for an item (the layer adds the fade, the rings and the names' boxes). Starlink items also pass their colour groups, fade, stage and `showHidden`. */
+/** What `layer.setHighlight` takes for an item (the layer adds the fade, the rings and the names' boxes). Starlink items also pass their colour groups, fade, stage and `showHidden`; a Highlight menu item passes `litLook` (Sky 44: lit dots bigger and brighter, the rest dimmer) and, with groups, `groupKinds` (the key kinds a group colour paints). */
 export function toHighlight(item) {
   const h = { id: item.id, label: item.header, norads: new Set(item.norads), names: new Map(item.names), honesty: item.honesty };
   if (item.groups) h.groups = item.groups;
+  if (item.groupKinds) h.groupKinds = item.groupKinds;
+  if (item.litLook) h.litLook = true;
   if (item.fade !== undefined) h.fade = item.fade;
   if (item.stage) h.stage = item.stage;
   if (item.showHidden) h.showHidden = true;

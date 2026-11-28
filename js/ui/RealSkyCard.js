@@ -1523,7 +1523,7 @@ export class RealSkyCard {
       items: e.itemEls.map((n) => n.textContent),
       lit: vis(e.items) ? (e.litTitle || '') : '',   // the picked item's row in the menu (drawn lit, no tick before the name)
       also: vis(e.also) ? e.alsoState.map((a) => ({ word: a.word, on: a.on })) : [],   // the "Also light:" buttons (Stages, Debris / Dead)
-      rows: e.rowEls.map((r) => ({ label: r.label, sub: r.sub, state: r.state, lit: !!r.lit, dim: r.labelEl.style.opacity === '0.45', title: r.el.title })),
+      rows: e.rowEls.map((r) => ({ label: r.label, sub: r.sub, state: r.state, lit: !!r.lit, dim: r.labelEl.style.opacity === '0.45', title: r.el.title, color: r.color || '', swatchDim: !!r.swatchEl && r.swatchEl.style.opacity === '0.45' })),
     };
   }
 
@@ -1552,6 +1552,7 @@ export class RealSkyCard {
       // Sky 34 (owner 2026-11-25: "what is this noise (hidden in the key)"): no state is printed; behind Earth, off screen and hidden in the key all dim the row's name,
       // and on the Mac the hover says which.
       r.labelEl.style.opacity = state ? '0.45' : '';
+      if (r.swatchEl) r.swatchEl.style.opacity = state ? '0.45' : '';
       const hover = state === 'behind' ? 'behind Earth, click to turn' : state === 'off' ? 'off screen, click to turn' : state === 'hidden' ? 'its kind is hidden in the key' : (r.sub || '');
       r.el.title = this._glass ? '' : hover;
     }
@@ -1750,7 +1751,7 @@ export class RealSkyCard {
   _hlDrawList(e, item, glass) {
     const visible = glass ? HL_LIST_ROWS_GLASS : HL_LIST_ROWS;
     const rowPx = glass ? HL_LIST_ROW_PX_GLASS : HL_LIST_ROW_PX;
-    const key = `${item.id}|${glass ? 1 : 0}|${item.plan || ''}|${item.rows.map((r) => `${r.key}${r.short || r.label}`).join(',')}`;
+    const key = `${item.id}|${glass ? 1 : 0}|${item.plan || ''}|${item.rows.map((r) => `${r.key}${r.short || r.label}${r.color || ''}`).join(',')}`;
     e.list.style.maxHeight = `${visible * rowPx}px`;
     if (e.listKey !== key) {
       e.listKey = key;
@@ -1767,10 +1768,18 @@ export class RealSkyCard {
         el.title = glass ? '' : (row.sub || '');
         const labelText = row.short || row.label;
         const label = d.createElement('span'); label.style.cssText = 'flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;color:#e8eefc'; label.textContent = labelText;
+        // Sky 44 (owner 2026-11-28, DECISIONS §116 row 2): a group's colour is a 7 px round swatch before its name, the same dot the key draws; no colour, no swatch
+        let swatch = null;
+        if (row.color) {
+          swatch = d.createElement('span');
+          swatch.style.cssText = `flex:none;display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:${row.color}`;
+          swatch.setAttribute('data-swatch', row.color);
+          el.append(swatch);
+        }
         el.append(label);
         e.press(el, () => this.hlTapRow(row));
         e.list.append(el);
-        e.rowEls.push({ el, labelEl: label, label: labelText, sub: row.sub || '', first: row.first, norads: row.norads || null, plan: row.plan || null, lit, state: '' });
+        e.rowEls.push({ el, labelEl: label, swatchEl: swatch, color: row.color || '', label: labelText, sub: row.sub || '', first: row.first, norads: row.norads || null, plan: row.plan || null, lit, state: '' });
       }
     this._hlTickMs = -Infinity;
     this._hlHeadOn = false;                         // the Highlight header shows (an item is on): page 1 then shows the panel with no card
