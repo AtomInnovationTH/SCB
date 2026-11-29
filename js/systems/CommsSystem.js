@@ -13,6 +13,7 @@ import { audioSystem } from './AudioSystem.js';
 import timerManager from './TimerManager.js';
 import { messagePassesSuppression, rampSuppressionTier, postOnboardingStartTier } from './commsSuppression.js';
 import { missReasonToText } from '../entities/CaptureNet.js';
+import { partKindOf } from './NetKnockOff.js';
 import { daughterDisplayName } from '../core/daughterNames.js';
 import { GestureHints } from '../ui/hud/GestureHints.js';
 import { flyFirstLine, splitReportAsk } from './netRouting.js';   // the daughter's "Press N" line says her number when N is not hers
@@ -281,30 +282,32 @@ export function sanitizeCommsLink(link) {
 }
 
 /**
- * The line for new debris pieces (DEBRIS_KESSLER). Singular for one piece. A piece shed by a tool's contact (the net's
- * touch on a catch; `cause` set by DebrisField) is NOT a collision: it says what really happened.
+ * The line for new debris pieces from a collision (DEBRIS_KESSLER). Singular for one piece.
  *
  * @param {number} count new pieces
  * @param {number} altKm altitude, km
- * @param {{source?: string, destroyTarget?: boolean}|null} [cause] null = a real collision
  * @returns {{priority: string, source: string, text: string}}
  */
-export function debrisPiecesLine(count, altKm, cause = null) {
+export function debrisPiecesLine(count, altKm) {
   const one = count === 1;
   const pieces = one ? '1 new debris piece' : `${count} new debris pieces`;
   const adding = one ? 'Adding it to the catalog now.' : 'Adding them to the catalog now.';
   const t = KESSLER_TEMPLATES[0];
-  if (!cause) {
-    return {
-      priority: t.priority,
-      source: t.source,
-      text: t.template.replace('{alt}', altKm).replace('{count} new debris pieces', pieces)
-        .replace('Adding them to the catalog now.', adding),
-    };
-  }
-  const tool = cause.source === 'net_contact' ? "The net's" : "The tool's";
-  const what = cause.destroyTarget ? `broke the target into ${pieces}.` : `chipped ${pieces} off the target.`;
-  return { priority: CommsPriority.WARNING, source: t.source, text: `WARNING: ${tool} contact ${what} ${adding}` };
+  return {
+    priority: t.priority,
+    source: t.source,
+    text: t.template.replace('{alt}', altKm).replace('{count} new debris pieces', pieces)
+      .replace('Adding them to the catalog now.', adding),
+  };
+}
+
+/**
+ * The radio line when a corner weight knocks a loose part off a piece (NET_PART_KNOCKED_OFF).
+ * @param {string} [zoneName] the wireframe zone that came off ("Solar Panel L", "Antenna", ...)
+ * @returns {string}
+ */
+export function partKnockedOffText(zoneName) {
+  return `A corner weight knocked the ${partKindOf(zoneName || '')} off. It is drifting free: a new piece to catch.`;
 }
 
 export class CommsSystem {
@@ -682,7 +685,7 @@ export class CommsSystem {
       const altKm = data.position ?
         Math.round(Math.sqrt(data.position.x ** 2 + data.position.y ** 2 + data.position.z ** 2) / Constants.SCENE_SCALE - Constants.EARTH_RADIUS_KM) :
         Math.round(400 + Math.random() * 600);
-      const line = debrisPiecesLine(data.count, altKm, data.cause || null);
+      const line = debrisPiecesLine(data.count, altKm);
       this.addMessage(line.priority, line.source, line.text);
     });
 
@@ -825,8 +828,8 @@ export class CommsSystem {
       this.addMessage('WARNING', daughterDisplayName(data?.armId) || 'SYSTEM', 'NET FAILED. Debris slipped the net and is drifting.', { channel: 'ALERT' });
     });
 
-    // Net MISS reasons → actionable plain text: a miss is fully recoverable (the net reels back, inventory restored),
-    // so the line must say WHY it missed and what to do next. 'forced' (test/scripted resolves) stays silent.
+    // Net MISS reasons → actionable plain text: a miss is fully recoverable (the net reels back; a fired net is used up,
+    // hit or miss), so the line must say WHY it missed and what to do next. 'forced' (test/scripted resolves) stays silent.
     // `_lassoFeedback`: actionable capture feedback for the shot the player just fired, so it passes the tutorial's tier-0 mute
     // like the lasso and net-denial lines (measured 2026-11-06: a fresh onboarding run missed and said nothing).
     eventBus.on(Events.NET_CATCH_MISS, (data) => {
@@ -835,6 +838,14 @@ export class CommsSystem {
       const source = (data?.armIndex != null && data.armIndex >= 0)
         ? `ARM-${data.armIndex + 1}` : 'LARGE NET';
       this.addMessage('WARNING', source, text, { channel: 'ALERT', _lassoFeedback: true });
+    });
+
+    // A corner weight knocked a loose part off the piece (DECISIONS §117 row 1): the part is a new piece to catch. It says
+    // nothing about the catch itself: the cling roll still decides that.
+    eventBus.on(Events.NET_PART_KNOCKED_OFF, (data) => {
+      const source = (data?.armIndex != null && data.armIndex >= 0)
+        ? `ARM-${data.armIndex + 1}` : 'LARGE NET';
+      this.addMessage('INFO', source, partKnockedOffText(data?.zoneName), { channel: 'ALERT', _lassoFeedback: true });
     });
 
     eventBus.on(Events.ARM_RETURNED, (data) => {

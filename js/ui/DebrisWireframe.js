@@ -13,6 +13,9 @@ import { GameStates } from '../core/GameState.js';
 import { DebrisTextureAtlas, getUVOffsetForType, getBaseColorForType, getEmissiveForMOID } from './DebrisTextureAtlas.js';
 import { FlagDecalSystem, getUVOffsetForCountry, hasFlag } from './FlagDecalSystem.js';
 import { salvageGasKg } from '../systems/ResourceSystem.js';
+import { loosePartsOf, pieceWear } from '../systems/NetKnockOff.js';
+import { gameDateMs } from '../systems/GameDate.js';
+import { isTrainingNow } from '../systems/TrainingHintGate.js';
 import { dossierSystem, DossierSystem, DOSSIER_TIERS, appraiseSalvage, inspectStepLines } from '../systems/DossierSystem.js';
 import { gasAccess, accessWords } from '../systems/GasJobs.js';
 import { massShown, formatMassBand } from '../systems/ScanMass.js';
@@ -862,7 +865,10 @@ function getRecommendation(zoneName, target) {
   if (tumbleDeg > 20) return '\u25D0 Moderate tumble \u2014 Time net deployment';
 
   if (nameLower.includes('engine'))      return 'WARN Avoid engine \u2014 approach from opposite end';
-  if (nameLower.includes('solar panel')) return '\u25B3 Fragile \u2014 net may cause fragmentation';
+  // nothing comes off in training 1-3 (NetKnockOff.knockOffChance is 0 there)
+  if (nameLower.includes('solar panel')) {
+    return isTrainingNow() ? '\u2713 Safe for auto-capture' : '\u25B3 Loose part \u2014 a corner weight may knock it off';
+  }
   if (target.type === 'fragment')        return '\u2713 Small target \u2014 Small daughter auto-capture viable';
 
   const { risk } = assessZone(zoneName, target);
@@ -1736,14 +1742,14 @@ export class DebrisWireframe {
       const stepsShown = stepsY !== rowY;
       rowY = stepsY;
 
-      // Brittleness is the FRAG-chip driver: show the RAW brittleness the fragmentation roll uses (resolveFragSeverity /
-      // effectiveFragility), NOT the material-adjusted effectiveBrittleness (zone risk only), so the displayed number
-      // can't drift from what is rolled.
-      if (t.brittleness != null && !stepsShown) {   // (a piece she does not catch: the four step lines take the room)
-        const b = clamp01(t.brittleness);
+      // Wear is the PART-chip driver: show the number the knock-off roll uses (NetKnockOff.pieceWear: launch year when the
+      // piece has one, else its brittleness), only on a piece that has a loose part (a solar panel or an antenna), so the
+      // displayed number can't drift from what is rolled.
+      if (!stepsShown && loosePartsOf(t).length > 0) {   // (a piece she does not catch: the four step lines take the room)
+        const b = pieceWear(t, new Date(gameDateMs()).getUTCFullYear());
         ctx.font = mono(10);
         ctx.fillStyle = b >= 0.7 ? ZONE_COLORS.RED : b >= 0.4 ? ZONE_COLORS.YELLOW : ZONE_COLORS.GREEN;
-        ctx.fillText(`Brittleness: ${b.toFixed(2)}`, WIRE_CX, rowY);
+        ctx.fillText(`Wear: ${b.toFixed(2)}`, WIRE_CX, rowY);
         rowY += 12;
       }
 

@@ -22,13 +22,15 @@ import { applyDetailLod } from '../scene/detailLodCull.js';
 import { AVIONICS_GUNMETAL, AVIONICS_DARK_OPTIC, AVIONICS_THERMAL_WHITE } from '../scene/avionicsMaterials.js';
 import { strutLocalDirection, composeDockedArmQuat, bestStrutAlpha, carryDirInto, carryFinalQuatInto, carryRotFrac } from './ArmDockBasis.js';
 import { buildNoseRoute, virtualCentreInto } from './NoseRoute.js';
-import { isInspectOnlyMass, SPIN_TOO_BIG_LINE, captureNetSystem, getNetClassForType, computeLeadAim, computeFragRisk, effectiveFragility, presentedWidthForApproach, fitsMouth, strainBandT, seedHerFrameAttitude, applyHerFrameAttitude, clearShipRelativeAttitude, clearRackCell } from './CaptureNet.js';
+import { isInspectOnlyMass, SPIN_TOO_BIG_LINE, captureNetSystem, getNetClassForType, computeLeadAim, presentedWidthForApproach, fitsMouth, strainBandT, seedHerFrameAttitude, applyHerFrameAttitude, clearShipRelativeAttitude, clearRackCell } from './CaptureNet.js';
 import { audioSystem } from '../systems/AudioSystem.js';
 import { recommendArmTool } from '../systems/ToolRecommender.js';
 import { daughterOutOfNetsLine, pressNToLine } from '../systems/netRouting.js';
 import { coldGasKgToPool, coldGasPoolToKg } from '../systems/ResourceSystem.js';   // the mother's tank is pool units, the bottle is kg
 import { placeName } from '../systems/resupplyWords.js';   // "resupply satellite" with the map on, "resupply stop" without
-import { computeToolOdds, makeNetOddsLockCache, padSpinTooFast, gripperSpinTooFast, toolSpinGasKg, toolSpinGasRefuses } from '../systems/ToolOdds.js';
+import { computeToolOdds, makeNetOddsLockCache, padSpinTooFast, gripperSpinTooFast, toolSpinGasKg, toolSpinGasRefuses, estimateSpinFractionAtContact } from '../systems/ToolOdds.js';
+import { knockOffChance } from '../systems/NetKnockOff.js';
+import { gameDateMs } from '../systems/GameDate.js';
 import { gameState } from '../core/GameState.js';
 import { daughterDisplayName } from '../core/daughterNames.js';
 import { pieceLostLine } from '../systems/PieceClaim.js';
@@ -1259,7 +1261,7 @@ export class ArmUnit {
     // Live tool odds: refreshed at TOOL_ODDS.REFRESH_HZ during STATION_KEEP so de-spinning / closing in reads as a
     // live count-up on the reticle odds strip.
     this._toolOdds = null;                 // { NET: {p, blocker, hint}, ... }
-    this._toolOddsFragRisk = 0;            // pre-fire FRAG % for the ⚠ chip
+    this._toolOddsKnockOff = 0;            // pre-fire chance a loose part comes off, for the PART chip
     this._toolOddsTimer = 0;
     // Reel boost
     this._boostReelHeld = false;
@@ -6079,14 +6081,15 @@ export class ArmUnit {
     this._toolOdds = odds;
     if (target) {
       const netClass = getNetClassForType(this.type);
-      this._toolOddsFragRisk = computeFragRisk({
-        netMass: netClass.MASS,
-        vRel: netClass.LAUNCH_SPEED,
-        targetFragility: effectiveFragility(target),
-        range,
+      this._toolOddsKnockOff = knockOffChance({
+        target,
+        netClass,
+        spinFraction: estimateSpinFractionAtContact(range, netClass),
+        yearNow: new Date(gameDateMs()).getUTCFullYear(),
+        training: isTrainingNow(),
       });
     } else {
-      this._toolOddsFragRisk = 0;
+      this._toolOddsKnockOff = 0;
     }
   }
 

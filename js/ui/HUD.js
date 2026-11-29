@@ -1428,10 +1428,6 @@ export class HUD {
       this.statusPanel.renderArmPanel();
     });
 
-    eventBus.on(Events.NET_FRAGMENTATION, (data) => {
-      this.showFragmentationAlert(data);
-    });
-
     // Individual CROSSBOW_FIRE events handle per-arm flashes
     eventBus.on(Events.DUAL_FIRE, () => this.statusPanel.renderArmPanel());
 
@@ -2588,35 +2584,6 @@ export class HUD {
     timerManager.setTimeout(() => text.remove(), 2100, { owner: this });
 
     this.showWarning('⚠ NET FAILED. Debris slipped free', 'warning');
-  }
-
-  /**
-   * Fragmentation alert: the impact broke debris into new tracked fragments (Kessler ticks up); the mercy waiver is
-   * named when it applies.
-   * @param {{ debrisId:*, fragmentCount:number, mercyApplied:boolean }} data
-   */
-  showFragmentationAlert(data) {
-    const text = document.createElement('div');
-    text.className = 'hud-alert-float';
-    text.style.cssText = `
-      position: fixed; top: 35%; left: 50%;
-      transform: translate(-50%, -50%);
-      color: var(--hud-warning, #ff6633); font-family: var(--font-mono);
-      font-size: 28px; font-weight: bold; letter-spacing: 4px;
-      text-shadow: 0 0 18px rgb(var(--hud-warning-rgb, 255 100 50) / 0.8), 0 0 36px rgb(var(--hud-warning-rgb, 255 60 0) / 0.4);
-      pointer-events: none; z-index: 101;
-      animation: detachTextFloat 2.0s ease-out forwards;
-    `;
-    text.textContent = 'FRAGMENTATION';
-    document.body.appendChild(text);
-    timerManager.setTimeout(() => text.remove(), 2100, { owner: this });
-
-    const n = data?.fragmentCount || 1;
-    this.showWarning(
-      data?.mercyApplied
-        ? `⚠ FRAGMENTATION. ${n} new fragment${n > 1 ? 's' : ''} (first-time penalty waived)`
-        : `⚠ FRAGMENTATION. ${n} new fragment${n > 1 ? 's' : ''} tracked`,
-      'critical');
   }
 
   /** Steady amber "STABILIZE" (no strobe) when angular velocity is too high for safe crossbow fire. */

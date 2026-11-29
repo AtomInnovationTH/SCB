@@ -194,7 +194,6 @@ export const Events = {
   INTERACTION_DATA_CAPTURE: 'interaction:dataCapture',
   INTERACTION_DEORBIT:      'interaction:deorbit',
   INTERACTION_CAPTURE:      'interaction:capture',
-  INTERACTION_FRAGMENTATION: 'interaction:fragmentation',
 
   // COMMS
   /**
@@ -759,8 +758,9 @@ export const Events = {
   NET_INVENTORY_CHANGED:     'net:inventoryChanged',
   /** Cross-debris warning during flight. Payload: { netId, crossDebrisId } */
   NET_CROSS_DEBRIS_WARNING:  'net:crossDebrisWarning',
-  /** Fragmentation event. Payload: { debrisId, fragmentCount, mercyApplied } */
-  NET_FRAGMENTATION:         'net:fragmentation',
+  /** A net's corner weight knocked a loose part (solar panel / antenna) off a piece; the part is a new piece to catch (DECISIONS §117).
+   *  Payload: { debrisId, partId, partName, zoneName, massKg, armIndex } */
+  NET_PART_KNOCKED_OFF:      'net:partKnockedOff',
   /** Close-range survey completed — Full Profile unlocked for one debris. Payload: { debrisId, target, bountyPaid } */
   DEBRIS_PROFILED:           'debris:profiled',
   /** First successful cinch capture (for TeachingSystem). Payload: { debrisId } */

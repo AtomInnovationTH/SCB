@@ -1,7 +1,7 @@
 /**
  * @module systems/KesslerSystem — Kessler cascade tracking and fragment monitoring:
  *   • track total orbital fragment count
- *   • process fragmentation events (tool-induced, collision-generated)
+ *   • process fragmentation events (collisions; a net never breaks a piece, DECISIONS §117)
  *   • emit graduated warnings as thresholds approach
  *   • trigger game-over when the cascade limit is breached
  *   • model passive secondary-collision probability
@@ -268,14 +268,6 @@ export class KesslerSystem {
   }
 
   _setupListeners() {
-    eventBus.on(Events.INTERACTION_FRAGMENTATION, (data) => {
-      this.onFragmentation({
-        fragments: data.fragments || 1,
-        source: 'tool',
-        debrisId: data.debrisId,
-      });
-    });
-
     // Debris-debris collisions
     eventBus.on(Events.DEBRIS_COLLISION, (data) => {
       if (data.debris1 && data.debris2) {

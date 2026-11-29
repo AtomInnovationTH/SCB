@@ -11,7 +11,7 @@
  *               with credit values). Emits DEBRIS_PROFILED and pays a one-time-per-debris survey bounty
  *               (the once-per-field scan-economy pattern, SensorSystem._rewardedFields).
  *
- * Before Full Profile the FRAG chip shows `FRAG ?` and NET % renders with `~` (DockingReticle reads isProfiled()).
+ * Before Full Profile the PART chip shows `PART ?` and NET % renders with `~` (DockingReticle reads isProfiled()).
  *
  * Node-safe core: no THREE, no DOM. Positions are read as plain {x,y,z}.
  *

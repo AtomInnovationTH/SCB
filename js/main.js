@@ -5140,7 +5140,7 @@ async function init() {
           // 8. Override the rolls ON THE NET — never forceResolve(), which
           //    skips the flight/envelop/brake/cinch beats being photographed.
           net._clingRollOverride = 0;     // guaranteed catch
-          net._fragRollOverride = 1.0;    // never fragments
+          net._knockOffRollOverride = 1.0; // never knocks a part off
           net._strainRollOverride = 1.0;  // never strain-slips
           _scenarioNet = net;
 

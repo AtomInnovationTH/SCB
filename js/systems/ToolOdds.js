@@ -251,7 +251,6 @@ function computeMotherLineupOdds(target, range, netClass) {
   if (aim < 1) losses.push({ loss: 1 - aim, blocker: 'RANGE', hint: 'long throw. Close in' });
   const hold = computeHoldPart(snap.roughness, snap.profiled);
   if (hold < 1) losses.push({ loss: 1 - hold, blocker: 'SCAN', hint: 'scan it up close: the net then closes at the right moment' });
-  if (snap.pDestroy > 0) losses.push({ loss: snap.pDestroy, blocker: 'FRAGILE', hint: 'brittle piece. The net may break it up' });
   losses.sort((a, b) => b.loss - a.loss);
   const top = losses[0] || null;
   return {

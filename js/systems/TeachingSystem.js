@@ -212,7 +212,7 @@ export const TEACHING_MOMENTS = [
   {
     id: 'first_detail_scan',
     title: 'Full Profile',
-    body: 'Close-range survey complete. Full structural profile and salvage appraisal. Survey before you commit: brittleness drives fragmentation risk, and appraisal tells you what it\'s worth.',
+    body: 'Close-range survey complete. Full structural profile and salvage appraisal. Survey before you commit: wear tells how easily a panel or antenna snaps off, and appraisal tells you what it\'s worth.',
     duration: 9000,
     icon: 'SCAN',
   },
@@ -224,11 +224,11 @@ export const TEACHING_MOMENTS = [
     icon: 'WIDE',
   },
   {
-    id: 'first_fragmentation',
-    title: 'Fragmentation',
-    body: 'The impact broke the debris into new tracked fragments. Wreckage breeds wreckage. First one\'s on the house; avoid it with a slow approach, CINCH mode, or the pad for fragile pieces.',
+    id: 'first_part_off',
+    title: 'Part knocked off',
+    body: 'A corner weight broke a loose part off. Old pieces lose parts more easily, and a short throw hits hardest. The part is a new piece: catch it too.',
     duration: 10000,
-    icon: 'FRAG',
+    icon: 'PART',
   },
 ];
 
@@ -427,8 +427,8 @@ export class TeachingSystem {
       on(Events.TARGET_CLEARED, () => { this._selectedTargetMass = null; });
     }
 
-    if (Events.NET_FRAGMENTATION) {
-      on(Events.NET_FRAGMENTATION, () => this._trigger('first_fragmentation'));
+    if (Events.NET_PART_KNOCKED_OFF) {
+      on(Events.NET_PART_KNOCKED_OFF, () => this._trigger('first_part_off'));
     }
 
     // Force-injection channel for OnboardingDirector escalation overlays. Bypasses the once-per-save `_seen` guard since

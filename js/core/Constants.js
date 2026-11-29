@@ -1237,7 +1237,7 @@ export const Constants = {
     SWITCH_ADVISE_MARGIN: 0.20,  // advisory offers a switch when another tool beats selected by this
     TREND_RATE_PER_S:     0.02,  // |Δp|/s above which the ↑/↓ trend arrow shows
     DISPLAY_CAP:          0.99,  // sure-shots show 99%, never a lying 100%
-    FRAG_CHIP_MIN:        0.10,  // FRAG chip renders at/above this risk
+    KNOCK_CHIP_MIN:       0.10,  // the PART chip (a loose part may come off) renders at/above this chance
   },
 
   // Characterising a piece she does not catch (DECISIONS §49 row 3, owner 2026-10-28; DossierSystem). A piece over her catch
@@ -1671,19 +1671,15 @@ export const Constants = {
     BRIDLE_APEX_Y_FRAC:   0.70,   // hardware SSOT: bridle gimbal apex at local (0, +0.70·by, 0) — MUST match the bridle-leg geometry in ArmUnit._createMesh (weaver by=0.2 m ⇒ 0.14 m tether standoff)
   },
 
-  // Fragmentation severity tiers.
-  // The frag risk (computeFragRisk at _resolveCatch) is ROLLED;
-  // severity scales with vRel excess × brittleness:
-  //   crack   — debris survives, 1-2 frags shed, capture continues, score ding
-  //   breakup — target destroyed → 3-6 fragments replace it, capture fails
-  //   shatter — brittle + hot approach: 8-12 fragments + Kessler + comms alert
-  FRAG_SEVERITY: {
-    BREAKUP_SEVERITY: 0.45,   // severity ≥ this → breakup
-    SHATTER_SEVERITY: 0.75,   // severity ≥ this → shatter
-    CRACK_FRAGS:   [1, 2],
-    BREAKUP_FRAGS: [3, 6],
-    SHATTER_FRAGS: [8, 12],
-    CRACK_MASS_FRACTION: 0.05,  // mass shed by a crack (target survives)
+  // A net never breaks a piece (DECISIONS §117 rows 1-2, owner 2026-11-28/29). A corner weight may knock a loose part
+  // (a solar panel or an antenna) off; the part becomes a new piece to catch (js/systems/NetKnockOff.js).
+  // All five numbers are the coordinator's estimates, Reality 18.
+  NET_KNOCK_OFF: {
+    P_MAX: 0.25,            // coordinator's estimate, Reality 18: about 1 in 8 for a half-worn dead satellite and the big net
+    E_REF_J: 60,            // coordinator's estimate, Reality 18: the large and medium nets' full-spin corner-weight hit
+    AGE_FULL_YEARS: 40,     // coordinator's estimate, Reality 18: a piece this old counts as fully worn
+    DRIFT_MS: 0.2,          // coordinator's estimate, Reality 18: the knocked-off part drifts away from the piece at this speed
+    PART_TUMBLE_DEG_S: 6,   // coordinator's estimate, Reality 18: the part's tumble rate
   },
 
   // --- Arm Operations ---
@@ -3844,11 +3840,6 @@ export const Constants = {
     TANGLE_CROSS_DEBRIS_P:  0.008,
     TANGLE_REEL_IN_P:       0.04,
 
-    // --- Fragmentation ---
-    FRAG_REP_PENALTY:       10,     // reputation lost per fragment (§5.5)
-    FRAG_CREDIT_PENALTY:    50,     // credits lost per fragment (§5.5)
-    FRAG_MERCY_FIRST_FREE:  true,   // first-fragmentation waives penalties (§5.7)
-
     // --- Mother launcher config — per §2.9 ---
     // ONE launcher, centred on the nose. The magazine total is 4 nets
     // (LARGE.MAGAZINE_SIZE 4 x 1 launcher). Name kept: it counts
@@ -5230,8 +5221,8 @@ export const Constants = {
     MASS_MIN_KG: 12, MASS_MAX_KG: 15,
     SIZE_MIN_M: 0.8, SIZE_MAX_M: 1.0,
     TUMBLE_MIN_DEG_S: 11, TUMBLE_MAX_DEG_S: 12,
-    // A sturdy piece (net-odds-1107 D7): the first large-net throw of the game must not be able to break its target. The net
-    // only destroys a piece with brittleness over about 0.9 at launch speed (CaptureNet.resolveFragSeverity, severity 0.45).
+    // A sturdy piece (net-odds-1107 D7). Since DECISIONS §117 a net never breaks a piece; the movers are fragments, which have
+    // no loose part (NetKnockOff.loosePartsOf), so a net cannot knock anything off them either.
     BRITTLENESS: 0.3,
     PIECES: [
       { daM: 30,  fwdM: 566, latM: 250 },

@@ -764,12 +764,6 @@ class AudioSystem {
       if (data.podIndex >= 0 || data.armIndex >= 0) this._stopNetLoops();
     });
 
-    // Fragmentation with a mother net on the field: kill the loops. (NET_FRAGMENTATION carries no podIndex; the net's
-    // own miss path fires separately and also stops the loops.)
-    eventBus.on(Events.NET_FRAGMENTATION, () => {
-      this._stopNetLoops();
-    });
-
     // Ceremony stings (emitted behind FEATURE_FLAGS.NET_CEREMONY): brake retro hiss, envelop sweep, per-10% cinch
     // ratchet ticks. Daughter ceremonies (podIndex −1, armIndex ≥ 0) play them at DAUGHTER_NET_GAIN.
     eventBus.on(Events.NET_BRAKE_FIRED, (data) => {

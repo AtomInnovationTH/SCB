@@ -14,7 +14,9 @@
  *   fT  tumble: 1 up to the limit (10 °/s, 15 °/s with the closing winch), then down TUMBLE_SLOPE per °/s to TUMBLE_FLOOR.
  *
  * No pBase and no sure-shot floor: a close, still, scanned piece is 100 % by construction. Daughter nets keep §3.3.
- * Constants: `Constants.NET_LINEUP`. Import cycle (CaptureNet → NetLineupOdds → ToolOdds → CaptureNet): imports are used
+ * Constants: `Constants.NET_LINEUP`. A net never breaks a piece (DECISIONS §117), so the shown % is this catch chance alone;
+ * the separate chance that a corner weight knocks a loose part off is `NetKnockOff.knockOffChance` (`snapshot.knockOff`).
+ * Import cycle (CaptureNet → NetLineupOdds → ToolOdds → CaptureNet): imports are used
  * only inside function bodies.
  *
  * @module systems/NetLineupOdds
@@ -23,7 +25,9 @@
 import { Constants } from '../core/Constants.js';
 import { RAD2DEG, clamp, clamp01 } from '../core/MathUtil.js';
 import { estimateSpinFractionAtContact } from './ToolOdds.js';
-import { computeFragRisk, effectiveFragility } from '../entities/CaptureNet.js';
+import { knockOffChance } from './NetKnockOff.js';
+import { gameDateMs } from './GameDate.js';
+import { isTrainingNow } from './TrainingHintGate.js';
 
 /** §3.3's distance factor (same expression as CaptureNet.computeDistanceModifier; inlined, no CaptureNet import needed). */
 function distanceFactor(rangeM) {
@@ -77,7 +81,7 @@ export function computeTumblePart(tumbleRadS, winch) {
 }
 
 /**
- * The mother Large Net's catch chance (cling roll), before any destroy-on-contact roll.
+ * The mother Large Net's catch chance (cling roll).
  * @param {object} p
  * @param {number} p.rangeM range to the target at release (m)
  * @param {number|null} [p.tumbleRadS] target tumble rate (rad/s)
@@ -95,33 +99,13 @@ export function computeLineupCatch({ rangeM, tumbleRadS = null, roughness = 1.0,
 }
 
 /**
- * Chance that the piece is destroyed on contact (the frag roll that ends the catch): the frag risk when the severity
- * (brittleness × keFactor / 2, as CaptureNet.resolveFragSeverity) reaches the breakup tier, else 0 (a crack sheds pieces
- * and the catch goes on).
- * @param {number} fragRisk CaptureNet.computeFragRisk output at release
- * @param {number} brittleness per-piece 0..1 (missing counts as 0.5, like the roll)
- * @param {number} [keFactor=1] clamp(contact speed / optimal speed, 0.5, 2)
+ * The % the player sees and the roll delivers: the catch chance alone. A net never breaks a piece (DECISIONS §117), so
+ * nothing is taken off it for a break-up chance.
+ * @param {object} catchInputs computeLineupCatch inputs
  * @returns {number} 0..1
  */
-export function computeDestroyChance(fragRisk, brittleness, keFactor = 1) {
-  const FS = Constants.FRAG_SEVERITY || {};
-  const b = clamp01(typeof brittleness === 'number' && Number.isFinite(brittleness) ? brittleness : 0.5);
-  const ke = clamp(Number.isFinite(keFactor) ? keFactor : 1, 0.5, 2);
-  const severity = b * (ke / 2);
-  if (severity < (FS.BREAKUP_SEVERITY ?? 0.45)) return 0;
-  return clamp01(Number.isFinite(fragRisk) ? fragRisk : 0);
-}
-
-/**
- * The % the player sees and the roll delivers: p_catch × (1 − P_destroy).
- * @param {object} p computeLineupCatch inputs plus
- * @param {number} [p.fragRisk=0] CaptureNet.computeFragRisk output at release
- * @param {number} [p.brittleness=0.5] piece brittleness
- * @param {number} [p.keFactor=1] contact speed / optimal speed, clamped 0.5..2
- * @returns {number} 0..1
- */
-export function computeLineupShown({ fragRisk = 0, brittleness = 0.5, keFactor = 1, ...catchInputs } = {}) {
-  return computeLineupCatch(catchInputs) * (1 - computeDestroyChance(fragRisk, brittleness, keFactor));
+export function computeLineupShown(catchInputs = {}) {
+  return computeLineupCatch(catchInputs);
 }
 
 /**
@@ -150,12 +134,14 @@ function winchFromSource() {
  * The inputs and results of the model for one piece at one moment: read by the panel with the live range, and stored on a
  * mother Large Net at release, which then rolls exactly these numbers (so the last panel frame shows the rolled %).
  * Reads the piece the way the roll does: tumble only while LASER_DESPIN is on, roughness `|| 1.0`, brittleness `?? 0.5`.
- * @param {object|null} target debris (surfaceRoughness, tumbleRate rad/s, netProfiled, brittleness, fragility)
+ * @param {object|null} target debris (surfaceRoughness, tumbleRate rad/s, netProfiled, and for the knock-off chance its
+ *   zones, launch year and brittleness)
  * @param {number} rangeM range to the target (m)
  * @param {{lineup?: number, winch?: boolean}} [opt] lineup defaults to 1 (lined up); winch defaults to the registered provider
  *   (`setNetWinchSource`), false when none
  * @returns {{rangeM:number, tumbleRadS:number|null, roughness:number, profiled:boolean, lineup:number, winch:boolean,
- *   fragRisk:number, brittleness:number, keFactor:number, vRel:number, pCatch:number, pDestroy:number, pShown:number}}
+ *   knockOff:number, pCatch:number, pShown:number}} `knockOff` is the chance a loose part comes off (it never changes the
+ *   catch); `pShown` is `pCatch`
  */
 export function buildLineupSnapshot(target, rangeM, opt = {}) {
   const net = Constants.CAPTURE_NET.LARGE;
@@ -165,19 +151,12 @@ export function buildLineupSnapshot(target, rangeM, opt = {}) {
   const profiled = !!(target && target.netProfiled);
   const lineup = (typeof opt.lineup === 'number') ? opt.lineup : 1;
   const winch = (typeof opt.winch === 'boolean') ? opt.winch : winchFromSource();
-  const brittleness = (target && typeof target.brittleness === 'number') ? target.brittleness : 0.5;
-  // Contact speed is the launch speed (the flight model; the net does not speed up or brake before contact).
-  const vRel = net.LAUNCH_SPEED;
-  const keFactor = clamp(vRel / Math.max(1e-6, net.LAUNCH_SPEED), 0.5, 2);
-  const fragRisk = computeFragRisk({
-    netMass: net.MASS, vRel, targetFragility: effectiveFragility(target), range: rangeM,
+  const knockOff = knockOffChance({
+    target, netClass: net, spinFraction: estimateSpinFractionAtContact(rangeM, net),
+    yearNow: new Date(gameDateMs()).getUTCFullYear(), training: isTrainingNow(),
   });
   const pCatch = computeLineupCatch({ rangeM, tumbleRadS, roughness, profiled, lineup, winch });
-  const pDestroy = computeDestroyChance(fragRisk, brittleness, keFactor);
-  return {
-    rangeM, tumbleRadS, roughness, profiled, lineup, winch, fragRisk, brittleness, keFactor, vRel,
-    pCatch, pDestroy, pShown: pCatch * (1 - pDestroy),
-  };
+  return { rangeM, tumbleRadS, roughness, profiled, lineup, winch, knockOff, pCatch, pShown: pCatch };
 }
 
-export default { computeLineupCatch, computeLineupShown, computeAimPart, computeHoldPart, computeTumblePart, computeDestroyChance, buildLineupSnapshot, setNetWinchSource };
+export default { computeLineupCatch, computeLineupShown, computeAimPart, computeHoldPart, computeTumblePart, buildLineupSnapshot, setNetWinchSource };

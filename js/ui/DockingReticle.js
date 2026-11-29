@@ -15,6 +15,8 @@ import {
 } from '../entities/CaptureNet.js';
 import { dossierSystem } from '../systems/DossierSystem.js';
 import { toolShortLabel } from '../systems/ToolOdds.js';
+import { loosePartsOf } from '../systems/NetKnockOff.js';
+import { isTrainingNow } from '../systems/TrainingHintGate.js';   // nothing comes off in training 1-3: no PART chip there
 import { calmBreathe, finitePulse } from './hudPulse.js';
 import { FONT_MONO } from '../core/Typeface.js';
 import { setDespinProbe, despinButtonUp, despinTimeSuffix, keysDespinWords } from './hud/DespinHint.js';   // one "is DE-SPIN up" rule, shared with ToolOdds
@@ -785,8 +787,8 @@ export class DockingReticle {
     const odds = arm._toolOdds || {};
     const selected = arm.selectedTool || 'NET';
     const netCount = (typeof arm.getNetInventory === 'function') ? arm.getNetInventory() : 0;
-    // Before Full Profile the est-mass strain band is uncertain (NET % renders with ~) and brittleness is unknown
-    // (FRAG chip shows ?).
+    // Before Full Profile the est-mass strain band is uncertain (NET % renders with ~) and wear is unknown
+    // (the PART chip shows ?).
     const skTarget = arm._stationKeepTarget || arm.target;
     const profiled = skTarget ? dossierSystem.isProfiled(skTarget.id) : true;
 
@@ -895,7 +897,7 @@ export class DockingReticle {
       ctx.fillText(adv.text, cx, advisoryY);
     }
 
-    // Footer: keys + FRAG chip (only when risk ≥ FRAG_CHIP_MIN; the amber/red colour carries the warning)
+    // Footer: keys + PART chip (a loose part may come off; only on a piece that has one, amber, never red)
     const footerY = advisoryY + advisoryH / 2 + footerH / 2;
     ctx.font = `9px ${FONT}`;
     ctx.textAlign = 'left';
@@ -907,16 +909,20 @@ export class DockingReticle {
     } else {
       ctx.fillText('[`] cycle   [N] launch', left + 8, footerY);
     }
-    const fragRisk = arm._toolOddsFragRisk || 0;
-    if (!profiled) {
-      // Brittleness unknown until the close-range survey
-      ctx.textAlign = 'right';
-      ctx.fillStyle = 'rgba(255, 170, 0, 0.55)';
-      ctx.fillText('FRAG ?', left + boxW - 8, footerY);
-    } else if (fragRisk >= (TO.FRAG_CHIP_MIN ?? 0.10)) {
-      ctx.textAlign = 'right';
-      ctx.fillStyle = fragRisk >= 0.3 ? '#ff5555' : VisualLaw.COLORS.CAUTION;
-      ctx.fillText(`FRAG ${Math.round(fragRisk * 100)}%`, left + boxW - 8, footerY);
+    // The PART chip: only on a piece that has a loose part (a solar panel or an antenna). A lost part does not fail the
+    // catch, so it is never red. None in training 1-3, where the chance is 0 (NetKnockOff.knockOffChance).
+    if (skTarget && !isTrainingNow() && loosePartsOf(skTarget).length > 0) {
+      const knockOff = arm._toolOddsKnockOff || 0;
+      if (!profiled) {
+        // Wear and brittleness unknown until the close-range survey
+        ctx.textAlign = 'right';
+        ctx.fillStyle = 'rgba(255, 170, 0, 0.55)';
+        ctx.fillText('PART ?', left + boxW - 8, footerY);
+      } else if (knockOff >= (TO.KNOCK_CHIP_MIN ?? 0.10)) {
+        ctx.textAlign = 'right';
+        ctx.fillStyle = VisualLaw.COLORS.CAUTION;
+        ctx.fillText(`PART ${Math.round(knockOff * 100)}%`, left + boxW - 8, footerY);
+      }
     }
     ctx.textAlign = 'left';
   }

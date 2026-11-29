@@ -20,6 +20,9 @@ import { strutTipFoulsCorridor } from './ArmDockBasis.js';
 import { planCuts } from '../systems/cutPlanner.js';
 import { OUT_OF_MOTHER_NETS_LINE, ONE_MOTHER_NET_LEFT_LINE, targetRangeM, netMaxReachM } from '../systems/netRouting.js';
 import { buildLineupSnapshot } from '../systems/NetLineupOdds.js';   // cycle (NetLineupOdds -> ToolOdds -> CaptureNet): used only inside fireMotherNet
+import { knockOffChance, loosePartsOf } from '../systems/NetKnockOff.js';
+import { gameDateMs } from '../systems/GameDate.js';
+import { isTrainingNow } from '../systems/TrainingHintGate.js';
 export { netMaxReachM };   // lives in netRouting.js: the reticle reads it without this module
 // The carrier scorer lives with the CoM maths (ONE computation: it reuses computeCoM/strutTipMeters).
 import { suggestCargoArm, countEmptyDockedDaughters, heldCargoFoulsCorridorAt } from '../systems/CoMCalculator.js';
@@ -525,7 +528,7 @@ export function catchHomeDistM(player, armManager, d) {
   return distM;
 }
 
-// Pure functions: cling probability + frag risk
+// Pure functions: cling probability
 
 /**
  * Get the net class spec for a given platform type.
@@ -1029,89 +1032,22 @@ export function strainBandT(payloadMass, ratedMass) {
 }
 
 /**
- * Fragmentation risk from target fragility and impact KE (CAPTURE_NET.md §5.1–§5.4).
- * @param {object} params
- * @param {number} params.netMass       — net mass in kg
- * @param {number} params.vRel          — relative velocity at contact (m/s)
- * @param {number} params.targetFragility — base frag risk for debris class (§5.4, 0–1)
- * @param {number} params.range         — distance (m)
- * @returns {number} frag risk ∈ [0, 1]
- */
-export function computeFragRisk(params) {
-  const { netMass, vRel, targetFragility = 0.05, range = 50 } = params;
-  const ke = 0.5 * netMass * vRel * vRel;   // J
-  // Reference KE: Medium Net at 10 m/s = 34 J
-  const keScale = Math.min(ke / 34, 2.0);
-  let risk = targetFragility * keScale;
-
-  // Distance modifier (§3.3 QA Q-4)
-  if (range < CN.CLOSE_RANGE) {
-    risk *= 0.5;  // halved at close range
-  } else if (range > CN.BASELINE_RANGE_MAX) {
-    risk *= 1.5;  // increased at edge of envelope
-  }
-
-  return clamp01(risk);
-}
-
-/**
- * Base fragility for computeFragRisk. Per-debris brittleness (close-range survey) drives the FRAG chip when no
- * explicit fragility is set.
- * @param {object|null} target
- * @returns {number} base frag risk 0..1
- */
-export function effectiveFragility(target) {
-  if (!target) return 0.05;
-  if (typeof target.fragility === 'number') return target.fragility;
-  if (typeof target.brittleness === 'number') return Math.max(0.05, target.brittleness * 0.3);
-  return 0.05;
-}
-
-/**
- * Fragmentation severity tier. Severity = brittleness × KE factor (vRel excess over the optimal wrap speed).
- * Deterministic given countRoll.
- * @param {object} params
- * @param {number} [params.brittleness=0.5] — per-debris 0..1 (DebrisField)
- * @param {number} [params.vRel=10] — contact speed (m/s)
- * @param {number} [params.vOptimal=10] — optimal wrap speed (launch speed)
- * @param {number} [params.countRoll=0.5] — 0..1 → fragment count within tier band
- * @returns {{ tier: 'crack'|'breakup'|'shatter', severity: number,
- *             fragmentCount: number, destroyTarget: boolean }}
- */
-export function resolveFragSeverity({ brittleness = 0.5, vRel = 10, vOptimal = 10, countRoll = 0.5 } = {}) {
-  const FS = Constants.FRAG_SEVERITY || {};
-  const keFactor = Math.min(2, Math.max(0.5, vRel / Math.max(1e-6, vOptimal)));
-  const severity = clamp01(brittleness) * (keFactor / 2);
-  const tier = severity >= (FS.SHATTER_SEVERITY ?? 0.75) ? 'shatter'
-    : severity >= (FS.BREAKUP_SEVERITY ?? 0.45) ? 'breakup'
-    : 'crack';
-  const band = tier === 'shatter' ? (FS.SHATTER_FRAGS || [8, 12])
-    : tier === 'breakup' ? (FS.BREAKUP_FRAGS || [3, 6])
-    : (FS.CRACK_FRAGS || [1, 2]);
-  const r = clamp01(countRoll);
-  const fragmentCount = band[0] + Math.round(r * (band[1] - band[0]));
-  return { tier, severity, fragmentCount, destroyTarget: tier !== 'crack' };
-}
-
-/**
  * Map a NET_CATCH_MISS reason to a player-facing line. null only for 'forced' (scripted/test resolves stay silent);
  * unknown reasons get a generic re-line-the-shot message.
- * @param {string} reason — 'timeout'|'tether_limit'|'cling_failed'|'oversize_aspect'|'fragmented'|'mouth_collapsed'|'forced'|…
+ * @param {string} reason — 'timeout'|'tether_limit'|'cling_failed'|'oversize_aspect'|'mouth_collapsed'|'forced'|…
  * @returns {string|null}
  */
 export function missReasonToText(reason) {
   switch (reason) {
     case 'timeout':
     case 'tether_limit':
-      return 'Net overshot. Line up the reticle and re-fire. Net reeling back; inventory restored.';
+      return 'Net overshot. Line up the reticle and re-fire. Net reeling back.';
     case 'out_of_range':
       return 'Net missed: the piece drifted out of range. Close in and re-fire. Net reeling back.';
     case 'cling_failed':
       return 'Net grazed it. Wrap didn\'t hold. Close the distance or de-spin the target (hold L), then re-fire.';
     case 'oversize_aspect':
       return 'Net bounced off broadside. Too wide this way. De-spin, then come around end-on so the net swallows it lengthwise.';
-    case 'fragmented':
-      return 'Impact broke the target apart. Fragments are now tracked. Approach slower on brittle debris (CINCH wraps gentler).';
     case 'mouth_collapsed':
       // §11.2: rim spin decayed below the tension floor mid-flight. Distinct from the plain miss so the player learns
       // the shot was doomed by range, not aim.
@@ -1129,7 +1065,7 @@ export function missReasonToText(reason) {
  * are staged.
  *   'bounce' — oversize_aspect: the bag slaps the broadside face and recoils, the mouth never closes.
  *   'slip'   — strain_slip: the welded cinch releases and the catch slides out of the mouth (cinchFrac toward 0).
- * Unstaged: cling_failed (wrap never closed), fragmented (owned by the fragmentation machinery),
+ * Unstaged: cling_failed (wrap never closed),
  * timeout/tether_limit/target_lost (no target in frame). mouth_collapsed (§11.2) is deliberately unstaged: a later
  * visual beat keys off NetProjectile.mouthCollapsed / the NET_MOUTH_COLLAPSED event, not off this mapper.
  * @param {string} reason
@@ -1236,7 +1172,7 @@ export class NetProjectile {
     // Diagnostics (for tests / HUD)
     this._clingRoll        = 0;
     this._clingProbability = 0;
-    this._fragRisk         = 0;
+    this._knockOff         = 0;
     this._presentedWidthM  = null;   // presented width at contact (m)
 
     // Flag for CaptureNetSystem to detect state changes from forceResolve()
@@ -1281,7 +1217,7 @@ export class NetProjectile {
      *  0 ⇒ guaranteed catch; read at the `_clingRoll <= _clingProbability` compare in `_resolveCatch`. */
     this._clingRollOverride = null;
     /** @type {object|null} The mother Large Net's odds, taken ONCE at release (NetLineupOdds.buildLineupSnapshot: range,
-     *  tumble, roughness, scan, frag inputs). `_resolveCatch` rolls exactly these numbers, so the % the panel showed on the
+     *  tumble, roughness, scan, the knock-off chance). `_resolveCatch` rolls exactly these numbers, so the % the panel showed on the
      *  last frame before release is the % rolled (net-odds-1107 D3). null = a LARGE net built without one (tests that
      *  construct a net directly) keeps the legacy §3.3 path, as does every daughter net. */
     this._lineup = null;
@@ -2712,46 +2648,54 @@ export class NetProjectile {
     this._clingProbability = lineup ? lineup.pCatch : computeClingProbability(params);
     this._clingRoll = Math.random();
 
-    // The frag risk is ROLLED: handleFragmentation (mercy rule) → NET_FRAGMENTATION; INTERACTION_FRAGMENTATION →
-    // KesslerSystem counts it and DebrisField sheds/replaces the body.
-    this._fragRisk = lineup ? lineup.fragRisk : computeFragRisk({
-      netMass:         this.netClass.MASS,
-      vRel:            this.speed,
-      targetFragility: effectiveFragility(this.targetDebris),
-      range:           this.distanceTraveled,
+    // A net never breaks a piece (DECISIONS §117 row 1). A corner weight may knock a loose part (a solar panel or an
+    // antenna) off it: rolled here, then the cling roll below decides the catch as before. The part becomes a new piece
+    // (DebrisField.knockOffPart). The mother's Large Net rolls the chance it took at release (lineup.knockOff); any other
+    // net computes the same function from the spin it has now.
+    this._knockOff = lineup ? lineup.knockOff : knockOffChance({
+      target:       this.targetDebris,
+      netClass:     this.netClass,
+      spinFraction: Math.min(this.spinRate / this.netClass.SPIN_HZ, 1.0),
+      yearNow:      new Date(gameDateMs()).getUTCFullYear(),
+      training:     isTrainingNow(),
     });
-    const fragRoll = (this._fragRollOverride != null) ? this._fragRollOverride : Math.random();
-    if (this.targetDebris && fragRoll <= this._fragRisk) {
-      const sev = resolveFragSeverity({
-        brittleness: lineup ? lineup.brittleness : (this.targetDebris.brittleness ?? 0.5),
-        vRel: lineup ? lineup.vRel : this.speed,
-        vOptimal: this.netClass.LAUNCH_SPEED,
-        countRoll: (this._fragCountRollOverride != null) ? this._fragCountRollOverride : Math.random(),
-      });
-      this._fragSeverity = sev.tier;
-      captureNetSystem.handleFragmentation(this.targetDebris.id, sev.fragmentCount);
-      eventBus.emit(Events.INTERACTION_FRAGMENTATION, {
-        debrisId:     this.targetDebris.id,
-        fragments:    sev.fragmentCount,
-        severity:     sev.tier,
-        destroyTarget: sev.destroyTarget,
-        mass:         this.targetDebris.mass || 1,
-        source:       'net_contact',
-      });
-      if (sev.destroyTarget) {
-        // Breakup / shatter: the body the net wrapped no longer exists.
-        this._miss('fragmented');
-        return;
-      }
-      // Crack: 1-2 frags shed, the capture itself continues to the cling roll.
-    }
-
+    const knockRoll = (this._knockOffRollOverride != null) ? this._knockOffRollOverride : Math.random();
+    if (this.targetDebris && knockRoll < this._knockOff) this._knockPartOff();
     const clingRoll = (this._clingRollOverride != null) ? this._clingRollOverride : this._clingRoll;
     if (clingRoll <= this._clingProbability) {
       this._captureSuccess();
     } else {
       this._miss('cling_failed');
     }
+  }
+
+  /**
+   * A corner weight knocked a loose part off the target: pick the part, ask the field to make it a new piece, mirror the
+   * piece's new mass and lost part onto this net's snapshot of the target, and announce it. Does nothing when the target
+   * has no loose part left or the field cannot seat the new piece. Never touches the catch (the cling roll decides it).
+   * @private
+   */
+  _knockPartOff() {
+    const target = this.targetDebris;
+    const parts = loosePartsOf(target);
+    if (parts.length === 0) return;
+    const field = (this._ctx && this._ctx.debrisField) || (captureNetSystem && captureNetSystem._debrisField) || null;
+    if (!field || typeof field.knockOffPart !== 'function') return;
+    const roll = (this._knockOffPartRollOverride != null) ? this._knockOffPartRollOverride : Math.random();
+    const zone = parts[Math.min(parts.length - 1, Math.floor(clamp01(roll) * parts.length))];
+    const part = field.knockOffPart(target.id, zone.name, this.launchDirection);
+    if (!part) return;
+    // A net's target is a shallow snapshot of the field's piece: carry the parent's new mass and lost part over.
+    const canon = (typeof field.getDebrisById === 'function' && field.getDebrisById(target.id)) || null;
+    if (canon && canon !== target) {
+      target.mass = canon.mass;
+      target._wholeMassKg = canon._wholeMassKg;
+      target._lostParts = canon._lostParts;
+    }
+    eventBus.emit(Events.NET_PART_KNOCKED_OFF, {
+      debrisId: target.id, partId: part.id, partName: part.name, zoneName: zone.name, massKg: part.mass,
+      armIndex: this.armIndex,
+    });
   }
 
   /**
@@ -3082,9 +3026,6 @@ export class CaptureNetSystem {
     this._frameSeq = 0;
 
     this._initialized = false;
-
-    // First-fragmentation mercy rule (§5.7)
-    this._playerHasFragmented = false;
 
     /** @type {object|null} Injected deps: stored by init(deps) BEFORE the feature-flag check, so a flag-off init
      *  still leaves them usable if the flag flips on later. */
@@ -4859,7 +4800,6 @@ export class CaptureNetSystem {
     this._motherPodInventory = new Array(this._motherPodCount()).fill(0);
     this._motherPodMax       = new Array(this._motherPodCount()).fill(0);
     this._initialized = false;
-    this._playerHasFragmented = false;
     // a reset drops every net with no terminal events, so the whistle/winch loops would stick; optional-chained:
     // headless tests inject no audioSystem
     this._audioSystem?._stopNetLoops?.();
@@ -5329,39 +5269,6 @@ export class CaptureNetSystem {
     return this._cooldownTimers.get(`${type}_${index}`) || 0;
   }
 
-  /** Whether the player has ever caused fragmentation. */
-  get playerHasFragmented() { return this._playerHasFragmented; }
-  set playerHasFragmented(v) { this._playerHasFragmented = !!v; }
-
-  /**
-   * Process a fragmentation event and apply (or waive) consequences.
-   * Returns true if mercy rule was applied (first-time waiver).
-   *
-   * @param {string} debrisId
-   * @param {number} fragmentCount
-   * @returns {boolean} mercyApplied
-   */
-  handleFragmentation(debrisId, fragmentCount) {
-    const mercyApplied = CN.FRAG_MERCY_FIRST_FREE && !this._playerHasFragmented;
-    this._playerHasFragmented = true;
-
-    // the credit penalty (waived on the first-time mercy)
-    if (!mercyApplied && (CN.FRAG_CREDIT_PENALTY || 0) > 0 && fragmentCount > 0) {
-      eventBus.emit(Events.SCORING_AWARD, {
-        points: -(CN.FRAG_CREDIT_PENALTY * fragmentCount),
-        reason: 'Fragmentation penalty',
-      });
-    }
-
-    eventBus.emit(Events.NET_FRAGMENTATION, {
-      debrisId,
-      fragmentCount,
-      mercyApplied,
-    });
-
-    return mercyApplied;
-  }
-
   /**
    * Get serialisable state for PersistenceManager. `motherPodInventory` is a one-element array [n]
    * (`restoreState` still reads the old two-pod shape).
@@ -5370,7 +5277,6 @@ export class CaptureNetSystem {
   getState() {
     return {
       motherPodInventory: [...this._motherPodInventory],
-      playerHasFragmented: this._playerHasFragmented,
     };
   }
 
@@ -5391,9 +5297,7 @@ export class CaptureNetSystem {
       }
       this._motherPodInventory = [Math.min(saved, this._motherPodMax[0] || 0)];
     }
-    if (typeof state.playerHasFragmented === 'boolean') {
-      this._playerHasFragmented = state.playerHasFragmented;
-    }
+    // (an old save's first-fragmentation flag is ignored: a net no longer breaks a piece, DECISIONS §117)
     this._initialized = true;
 
     // Emit so listeners (launcher caps, HUD NetInventoryPanel) sync to the restored magazine. Mirrors init()'s emit.

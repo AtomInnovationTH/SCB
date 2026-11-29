@@ -15,6 +15,7 @@ import {
   propagateOrbit,
   orbitToSceneCartesian,
   orbitToSceneCartesianInto,
+  reseatOrbitFromScene,
   totalDeltaV,
   orbitalVelocity,
   atmosphericDrag,
@@ -30,6 +31,7 @@ import {
 import { buildRegimeDebrisSeeds, regimeFromStartOrbit, mulberry32, samplePowerLawSize, sampleSbmMassKg, buildIntactMassPools } from './CatalogConverter.js';
 import { TRAINING_MISSIONS, trainingMassLimitKg as trainingLimitKg } from '../core/missionProgress.js';
 import { deriveCaptureFlags } from './debrisFerrous.js';
+import { loosePartsOf, partKindOf } from '../systems/NetKnockOff.js';
 import { referenceDragAreaM2 } from './MotherDragArea.js';
 import { isFlagEligible, pickCountryForId } from '../ui/FlagDecalSystem.js';
 import { bagSize } from './scoopRule.js';
@@ -589,9 +591,6 @@ export class DebrisField {
 
     // GSL web shot hits apply a drag multiplier
     eventBus.on(Events.WEB_SHOT_HIT, (data) => this._onWebShotHit(data));
-
-    // Tool-induced fragmentation sheds fragments at the impact point; breakup/shatter also destroys the body.
-    eventBus.on(Events.INTERACTION_FRAGMENTATION, (data) => this._onInteractionFragmentation(data));
 
     // MISSION_START: update profile and allow re-spawn
     eventBus.on(Events.MISSION_START, (data) => {
@@ -2777,8 +2776,21 @@ export class DebrisField {
 
     this.debrisMap.set(piece.id, piece);
     this.debrisList.push(piece);
+    this._giveInstanceSlot(piece);
 
-    // The instance slot is what makes the piece DRAWN
+    if (seatScenePos) this.pinCapturedDebris(piece, seatScenePos);
+    return piece;
+  }
+
+  /**
+   * Give a piece made after the field was built a TRUE InstancedMesh slot, which is what makes it DRAWN (the slot code
+   * of `spawnCutPiece`, shared with `knockOffPart`). Sets `piece._meshKey` and the `_instanceLookup` entry; the piece
+   * must already have `type`, `material` and `id`, and be in `debrisMap`/`debrisList`. Matrices and colours of the
+   * existing instances are carried over; geometry and material are shared, never disposed here.
+   * @private
+   * @param {object} piece
+   */
+  _giveInstanceSlot(piece) {
     const N = Constants.DEBRIS_FRAGMENT_VARIANTS || 7;
     const key = piece.type === 'fragment'
       ? `${piece.type}:${piece.material}:${piece.id % N}`
@@ -2804,7 +2816,7 @@ export class DebrisField {
       idx = next.count - 1;
     } else {
       // First piece of this (type:material): build the mesh the way `_buildInstancedMeshes` does (same recipe).
-      const geo = DebrisWireframe.getGeometry(piece.type, 0);
+      const geo = DebrisWireframe.getGeometry(piece.type, piece.type === 'fragment' ? piece.id % N : 0);
       const matDef = Constants.DEBRIS_MATERIALS[piece.material]
         || Constants.DEBRIS_MATERIALS.aluminum;
       const isTextured = getVisualMode() === 'textured';
@@ -2861,9 +2873,102 @@ export class DebrisField {
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     this._instanceLookup.set(piece.id, { meshKey: key, instanceIndex: idx });
     mesh.instanceMatrix.needsUpdate = true;
+  }
 
-    if (seatScenePos) this.pinCapturedDebris(piece, seatScenePos);
-    return piece;
+  /**
+   * A net's corner weight knocked a loose part (a solar panel or an antenna) off a piece (DECISIONS §117 row 1): the part
+   * becomes a NEW, drawn, catchable piece beside its parent, drifting away on its own orbit, and the parent loses its
+   * mass (the parent is never broken). The roll and the choice of part are the net's (`CaptureNet._resolveCatch`).
+   *
+   * Works on the canonical piece in `debrisMap`. Returns null and changes nothing when the piece is missing, dead, has no
+   * `_scenePosition` or `orbit`, the zone is not one of its remaining loose parts (`NetKnockOff.loosePartsOf`), or the new
+   * orbit cannot be seated. On its first loss the parent stores `_wholeMassKg` (zone mass is a share of the WHOLE mass).
+   * Not saved: a reload rebuilds the field rows as before, so the part is back on its piece.
+   *
+   * @param {number|string} parentId id of the piece that lost the part
+   * @param {string} zoneName the wireframe zone that came off ("Solar Panel L", "Antenna", ...)
+   * @param {{x:number,y:number,z:number}|null} [dirHint] the net's launch direction (picks the side the part flies off)
+   * @returns {object|null} the new part, or null
+   */
+  knockOffPart(parentId, zoneName, dirHint = null) {
+    const parent = this.debrisMap.get(parentId);
+    if (!parent || parent.alive === false || !parent._scenePosition || !parent.orbit) return null;
+    const loose = loosePartsOf(parent).find((p) => p.name === zoneName);
+    if (!loose) return null;
+
+    const K = Constants.NET_KNOCK_OFF;
+    const mpu = Constants.SCENE_UNITS_PER_METER;
+    const pp = parent._scenePosition;
+    // Side: the launch direction crossed with "up" at the parent (away from the Earth), any perpendicular as the fallback.
+    const radial = new THREE.Vector3(pp.x, pp.y, pp.z);
+    if (!(radial.lengthSq() > 0)) radial.set(0, 1, 0); else radial.normalize();
+    const side = new THREE.Vector3();
+    if (dirHint && Number.isFinite(dirHint.x) && Number.isFinite(dirHint.y) && Number.isFinite(dirHint.z)) {
+      side.set(dirHint.x, dirHint.y, dirHint.z).cross(radial);
+    }
+    if (!(side.lengthSq() > 1e-12)) {
+      side.set(1, 0, 0).cross(radial);
+      if (!(side.lengthSq() > 1e-12)) side.set(0, 0, 1).cross(radial);
+    }
+    side.normalize();
+
+    const massBefore = parent.mass;
+    const kind = partKindOf(zoneName);
+    const part = {
+      id: this._nextId++,
+      type: 'fragment',            // a broken plate or dish, drawn as an irregular shard (it has no loose part of its own)
+      shape: 'icosahedron',
+      material: kind === 'antenna' ? 'aluminum' : 'solar_cell',
+      mass: loose.massKg,
+      name: kind === 'antenna' ? 'Loose antenna' : 'Loose solar panel',
+      alive: true,
+      discovered: true,            // she saw it come off
+      tracked: true,
+      hazard: false,
+      foreground: false,
+      act: 0,
+      welcomeSpawn: false,
+      _shardLaw: null,
+      salvage: null,
+      hasSalvage: false,
+      metalMassKg: 0,
+      brittleness: parent.brittleness,
+      tumbleRate: degToRad(K.PART_TUMBLE_DEG_S),
+      tumbleAxis: side.clone(),
+      tumbleAngle: 0,
+      isReal: parent.isReal,
+      country: parent.country,
+      catalogType: parent.catalogType,
+      moidBadge: null,
+      knockedOffFrom: parent.id,
+      _onboardingPinned: false,
+      _onboardingPinFwd: 0,
+      _onboardingPinLat: 0,
+    };
+    part._initialTumbleRate = part.tumbleRate;
+    Object.assign(part, deriveCaptureFlags(part.material, part.type, part.mass));
+    DebrisField.setDebrisSize(part, Math.max(0.2, (parent.sizeMeter || 2) * Math.cbrt(part.mass / massBefore)));
+
+    // Place: beside the parent, on its own orbital velocity plus a slow push away.
+    const offsetM = (parent.sizeMeter || 2) / 2 + 1;
+    const pos = new THREE.Vector3(pp.x + side.x * offsetM * mpu, pp.y + side.y * offsetM * mpu, pp.z + side.z * offsetM * mpu);
+    const vel = { x: 0, y: 0, z: 0 };
+    const pos0 = { x: 0, y: 0, z: 0 };
+    orbitToSceneCartesianInto(parent.orbit, pos0, vel);   // vel comes back in km/s
+    const drift = K.DRIFT_MS / 1000;
+    const velKmS = { x: vel.x + side.x * drift, y: vel.y + side.y * drift, z: vel.z + side.z * drift };
+    part.orbit = { ...parent.orbit };
+    if (!reseatOrbitFromScene(part.orbit, pos, velKmS)) return null;
+    part._scenePosition = pos.clone();
+
+    if (parent._wholeMassKg == null) parent._wholeMassKg = massBefore;
+    parent.mass = massBefore - part.mass;
+    parent._lostParts = [...(parent._lostParts || []), zoneName];
+
+    this.debrisMap.set(part.id, part);
+    this.debrisList.push(part);
+    this._giveInstanceSlot(part);
+    return part;
   }
 
   /**
@@ -5319,42 +5424,13 @@ export class DebrisField {
   }
 
   /**
-   * Tool-induced fragmentation: crack sheds a few small fragments and the body survives; breakup/shatter replaces the
-   * body with its fragments. KesslerSystem counts the same event independently.
-   * @param {{debrisId:*, fragments?:number, severity?:string, destroyTarget?:boolean, mass?:number}} data
-   * @private
-   */
-  _onInteractionFragmentation(data) {
-    if (!data) return;
-    const debris = this.debrisMap.get(data.debrisId);
-    if (!debris || debris.alive === false) return;
-    const pos = debris._scenePosition;
-    if (!pos) return;
-    const count = Math.max(1, data.fragments || 1);
-    const FS = Constants.FRAG_SEVERITY || {};
-    if (data.destroyTarget) {
-      // fragments carry the body's mass; original removed
-      this.createFragments({ x: pos.x, y: pos.y, z: pos.z }, debris.mass || data.mass || 1, count,
-        { source: data.source || 'tool', destroyTarget: true });
-      this.removeDebris(debris.id);
-    } else {
-      // crack: shed a small mass fraction; the target survives
-      const shedMass = Math.max(0.1, (debris.mass || 1) * (FS.CRACK_MASS_FRACTION ?? 0.05));
-      this.createFragments({ x: pos.x, y: pos.y, z: pos.z }, shedMass, count,
-        { source: data.source || 'tool', destroyTarget: false });
-    }
-  }
-
-  /**
    * Create new fragments at a position (Kessler cascade event).
    * @param {{ x: number, y: number, z: number }} position - Scene units
    * @param {number} mass - Source mass (kg)
    * @param {number} count - Number of fragments to create
-   * @param {{source: string, destroyTarget: boolean}|null} [cause] - what made them. A tool's contact (the net) is no
-   *   collision: the comms line names it. null = a collision (the cascade's own).
    * @returns {Array<number>} IDs of new fragments
    */
-  createFragments(position, mass, count, cause = null) {
+  createFragments(position, mass, count) {
     // cap to prevent runaway
     const actualCount = Math.min(count, Constants.KESSLER_FRAGMENT_LIMIT);
     const ids = [];
@@ -5397,7 +5473,7 @@ export class DebrisField {
     }
 
     // New fragments have no instanced mesh slots yet (growing the meshes is not implemented); emit the event for tracking only.
-    eventBus.emit(Events.DEBRIS_KESSLER, { count: actualCount, position, cause });
+    eventBus.emit(Events.DEBRIS_KESSLER, { count: actualCount, position });
 
     return ids;
   }
