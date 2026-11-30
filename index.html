@@ -709,6 +709,12 @@
       max-height: calc(100% / var(--hud-scale)) !important;
     }
     html[data-hud-scale] #ladder-workbench #workbench-close-btn { scale: var(--hud-scale); transform-origin: 100% 0; }
+    /* The floor-1 foot (REPORT A PROBLEM + MAIN MENU, DECISIONS §123 row 6) is a root child pinned at the bottom: it scales
+       from its bottom-left corner with its width divided by the scale, so drawn it spans the root like the body. */
+    html[data-hud-scale] #ladder-workbench .workbench-foot {
+      scale: var(--hud-scale); transform-origin: 0 100%;
+      width: calc(100% / var(--hud-scale)); right: auto !important;
+    }
     /* The LOCKED chips are written as 0.7 em / 0.75 em of the body text (7.6 / 8.2 px, 9.5 / 10.2 drawn): the one
        drawer text left under 11 px on screen once the body scales. 11.2 px drawn (a little over 11 for rounding) = 11.2 / scale in the body's own px. */
     html[data-hud-scale] #ladder-workbench .library-lock { font-size: calc(11.2px / var(--hud-scale)) !important; }

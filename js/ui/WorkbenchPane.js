@@ -30,6 +30,7 @@
  *       ├ .workbench-refit  ← refit.mount(slot, { onRefresh })            … Upgrade (display:none off F1) …
  *       └ .workbench-tail   ← (the library's second container)           … Learn
  *    └ #ladder-workbench-tab             'SPECS ' + <span.workbench-tab-count>
+ *    └ .workbench-foot                   REPORT A PROBLEM + MAIN MENU pinned at the root's bottom (F1 only; §123 row 6)
  *
  * The BODY shrink-wraps its content (`height:auto; max-height:100%`) so no drawer ever shows an empty bottom half;
  * it scrolls when the dossier + the REFIT block outgrow the column. **F1 exception (§13 r1): the drawer uses the
@@ -181,7 +182,8 @@ export class WorkbenchPane {
     this._reportBtn = null;       // REPORT A PROBLEM, just above MAIN MENU (floor 1 only; built only with an `onReport` dep)
     this._canLeave = typeof deps.canLeave === 'function' ? deps.canLeave : null;
     this._menuRefusedTimer = null;
-    this._menuBtn = null;         // the MAIN MENU button, last child of the body (floor 1 only)
+    this._menuBtn = null;         // the MAIN MENU button, last child of the foot (floor 1 only)
+    this._foot = null;            // .workbench-foot, the root's last child, pinned at its bottom: REPORT A PROBLEM + MAIN MENU
     this._menuArmedAt = null;     // the clock reading of the first tap while armed, else null
     this._menuTimer = null;
     const fb = Number(deps.footerBottomPx);
@@ -496,6 +498,7 @@ export class WorkbenchPane {
     this._tabCount = null;
     this._menuBtn = null;
     this._reportBtn = null;
+    this._foot = null;
     this._built = false;
     this._lastTabText = null;
     this._tabPhaseWritten = null;
@@ -536,6 +539,12 @@ export class WorkbenchPane {
    * The F1 floor layout (§13 r1), write-on-change: the root's `bottom`, the body's fill vs shrink-wrap, and the tab's
    * `bottom` (the footer band never moves). `_build` bakes the initial values; only a real F1↔F2+ change re-writes.
    */
+  /** The body's F1 bottom padding: the pinned foot's height (each 44 px button + its 10 px top margin, the 10 px bottom
+   *  padding, the 1 px top border) plus 8 px of air, in the body's own px (the HUD scale scales body and foot alike). */
+  _footSpacePx() {
+    return (this._onReport ? 2 : 1) * (44 + 10) + 10 + 1 + 8;
+  }
+
   _applyFloorLayout() {
     const f1 = this._floor === 1;
     if (f1 === this._floorLayoutWritten) return;
@@ -547,9 +556,11 @@ export class WorkbenchPane {
     if (body) {
       body.style.height = f1 ? '100%' : 'auto';
       body.style.maxHeight = f1 ? 'none' : '100%';
+      body.style.paddingBottom = `${f1 ? this._footSpacePx() : 10}px`;   // F1: the last line scrolls clear of the pinned foot
     }
     const tab = this._tab;
     if (tab) tab.style.bottom = `${this._tabBottomCss()}px`;
+    if (this._foot) this._foot.style.display = f1 ? 'block' : 'none';
     if (this._menuBtn) this._menuBtn.style.display = f1 ? 'block' : 'none';
     if (this._reportBtn) this._reportBtn.style.display = f1 ? 'block' : 'none';
     if (!f1) this._disarmMainMenu();
@@ -636,7 +647,7 @@ export class WorkbenchPane {
     body.className = 'workbench-body';
     body.style.cssText = [
       'position:absolute', 'top:0', 'right:0', 'left:0', f1 ? 'height:100%' : 'height:auto', f1 ? '' : 'max-height:100%', 'box-sizing:border-box',
-      'padding:10px 12px', 'overflow-y:auto',
+      'padding:10px 12px', `padding-bottom:${f1 ? this._footSpacePx() : 10}px`, 'overflow-y:auto',
       `border:${EDGE_BORDER}`, 'border-left:none', 'border-radius:0 6px 6px 0',
       'background:rgba(0,16,32,0.82)', 'color:' + VisualLaw.COLORS.INFO,
       'font-family: var(--font-mono)', 'font-size:0.68rem', 'letter-spacing:0.05em',
@@ -661,6 +672,23 @@ export class WorkbenchPane {
     body.appendChild(refitSlot);
     body.appendChild(tail);
 
+    // The FOOT: REPORT A PROBLEM and MAIN MENU in a band pinned to the drawer's bottom, so on floor 1 both stay in sight however
+    // long the dossier and the REFIT block run (owner 11-30, DECISIONS §123 row 6: the 11-30 iPad check found both below a
+    // 1024 px screen). A child of the ROOT, not of the scrolling body: `position:sticky` inside the body failed in WebKit under
+    // the HUD scale (the body's `scale` 1.25: the foot ended at 1238 px, the panel at 1008; tmp/ipad-check/tele7/probe-foot.mjs). The body
+    // keeps a bottom padding of the foot's height on F1 so its last line scrolls clear of the band. Floor 1 only, like its
+    // buttons; index.html scales it from its bottom-left corner on a scaled screen.
+    const foot = doc.createElement('div');
+    foot.className = 'workbench-foot';
+    foot.style.cssText = [
+      'display:' + (f1 ? 'block' : 'none'), 'position:absolute', 'left:0', 'right:0', 'bottom:0', 'z-index:1',
+      'box-sizing:border-box', 'padding:0 12px 10px',
+      `border:${EDGE_BORDER}`, 'border-left:none', 'border-radius:0 0 6px 0',
+      'background:rgb(0,16,32)', 'pointer-events:auto',   // opaque: no dossier text shows through under the buttons
+      reduced ? `transition:opacity ${PANE_SLIDE_MS}ms ease` : '',
+    ].join(';');
+    this._foot = foot;
+
     // REPORT A PROBLEM (Telemetry 6, DECISIONS §123 row 1: "the button sits in the side drawer above MAIN MENU"): only when
     // main.js gives an `onReport`; the same style and the same floor-1 visibility as MAIN MENU; one tap calls it.
     if (this._onReport) {
@@ -670,7 +698,7 @@ export class WorkbenchPane {
       reportBtn.textContent = REPORT_LABEL;
       reportBtn.setAttribute('aria-label', 'Report a problem');
       reportBtn.style.cssText = [
-        'display:' + (f1 ? 'block' : 'none'), 'width:100%', 'margin:18px 0 0',
+        'display:' + (f1 ? 'block' : 'none'), 'width:100%', 'margin:10px 0 0',
         'background:none', 'border:1px solid rgba(255,255,255,0.2)', 'color:#888',
         'font-size:16px', 'letter-spacing:0.15em', 'text-transform:uppercase',
         'cursor:pointer', 'padding:4px 12px', 'border-radius:3px',
@@ -680,11 +708,11 @@ export class WorkbenchPane {
         if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
         try { this._onReport(); } catch (_e) { /* dep */ }
       });
-      body.appendChild(reportBtn);
+      foot.appendChild(reportBtn);
       this._reportBtn = reportBtn;
     }
 
-    // MAIN MENU, the last child of the floor-1 drawer body (a touch screen has no pause screen). The close button's
+    // MAIN MENU, the last child of the floor-1 drawer's foot (a touch screen has no pause screen). The close button's
     // chrome at full width; the first tap arms it, a second within MAIN_MENU_ARM_MS leaves.
     const menuBtn = doc.createElement('button');
     menuBtn.id = 'workbench-main-menu-btn';
@@ -692,7 +720,7 @@ export class WorkbenchPane {
     menuBtn.textContent = MAIN_MENU_LABEL;
     menuBtn.setAttribute('aria-label', 'Main menu');
     menuBtn.style.cssText = [
-      'display:' + (f1 ? 'block' : 'none'), 'width:100%', 'margin:18px 0 6px',
+      'display:' + (f1 ? 'block' : 'none'), 'width:100%', 'margin:10px 0 0',
       'background:none', 'border:1px solid rgba(255,255,255,0.2)', 'color:#888',
       'font-size:16px', 'letter-spacing:0.15em', 'text-transform:uppercase',
       'cursor:pointer', 'padding:4px 12px', 'border-radius:3px',
@@ -702,7 +730,7 @@ export class WorkbenchPane {
       this._tapMainMenu();
       if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
     });
-    body.appendChild(menuBtn);
+    foot.appendChild(menuBtn);
     this._menuBtn = menuBtn;
 
     // The ESC × close button: the #codex-close-btn inline style (CodexViewerUI) plus the 44 px touch target, a child
@@ -782,6 +810,7 @@ export class WorkbenchPane {
     tab.appendChild(tabHit);        // last: the label and the count stay children 0 and 1
     tab.addEventListener('click', () => { this._wake(); this.toggle(); });
     root.appendChild(tab);
+    root.appendChild(foot);         // last: body, the ESC × button and the tab keep children 0-2
 
     doc.body.appendChild(root);
     this._root = root;
@@ -869,6 +898,10 @@ export class WorkbenchPane {
         closeBtn.style.opacity = this._open ? '1' : '0';
         closeBtn.style.visibility = this._open ? 'visible' : 'hidden';
       }
+      if (this._foot) {
+        this._foot.style.opacity = this._open ? '1' : '0';
+        this._foot.style.visibility = this._open ? 'visible' : 'hidden';
+      }
       // The tab stays visible + clickable while the body is hidden (a snap between edges; reduced motion permits it).
       _setVar(root, '--workbench-open', this._open ? '1' : '0');
     } else {
@@ -882,6 +915,7 @@ export class WorkbenchPane {
       root.style.visibility = 'visible';
       if (body) { body.style.opacity = '1'; body.style.visibility = 'visible'; }
       if (closeBtn) { closeBtn.style.opacity = '1'; closeBtn.style.visibility = 'visible'; }
+      if (this._foot) { this._foot.style.opacity = '1'; this._foot.style.visibility = 'visible'; }
       _setVar(root, '--workbench-open', '1');
     }
   }
