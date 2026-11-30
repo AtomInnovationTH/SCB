@@ -82,12 +82,40 @@ export class ClusterIcons {
     this._shipInfo = null;    // () => the reach envelope (or null) the card under `You` reads; NavcomFloor wires it
     this._shipCardEl = null;  // the small card a click on `You` opens
     this._shipCardOpen = false;
+    this._shipCardByDetails = false;  // the open card is there because details is on (details off again closes it)
     this._shipAnchor = null;  // {x, y}: where the marker (or its edge arrow) is now, px
     this._shipCardOff = null; // removes the listeners that close the card while it is open
+    this._youDetails = null;  // { isOn(), setOn(on) }: the "details" box under You (Sky 48, DECISIONS §122 row 6); NavcomFloor wires it
   }
 
   /** Wire the reach source for the card a click on `You` opens: () => {minAltKm, maxAltKm, budgetDvMs} | null (NavcomFloor's last envelope). */
   setShipInfo(fn) { this._shipInfo = (typeof fn === 'function') ? fn : null; }
+
+  /**
+   * Wire the "details" box under You: while it is on the card stays open (an outside click and Esc leave it; leaving the globe or the marker
+   * going off screen hides it and it comes back; a click on `You` turns details off and closes it).
+   * @param {{isOn: function, setOn: function}|null} api
+   */
+  setYouDetails(api) { this._youDetails = (api && typeof api.isOn === 'function' && typeof api.setOn === 'function') ? api : null; }
+
+  /** @private The card's lines from `shipInfo` now (on open, and about once a second while details hold it open, so a transfer or a catch shows). */
+  _fillShipLines() {
+    const card = this._shipCardEl;
+    if (!card) return;
+    let env = null;
+    try { env = this._shipInfo ? this._shipInfo() : null; } catch (_e) { env = null; }
+    const lines = ClusterIcons.shipInfoLines(env);
+    while (card.firstChild) card.removeChild(card.firstChild);
+    for (const t of lines) {
+      const row = document.createElement('div');
+      row.textContent = t;
+      card.appendChild(row);
+    }
+    this._shipLinesMs = Date.now();
+  }
+
+  /** @private details on? */
+  _detailsOn() { try { return !!(this._youDetails && this._youDetails.isOn()); } catch (_e) { return false; } }
 
   /** True while the card under `You` is open. */
   isShipCardOpen() { return this._shipCardOpen; }
@@ -118,16 +146,8 @@ export class ClusterIcons {
       this._root.appendChild(card);
       this._shipCardEl = card;
     }
-    let env = null;
-    try { env = this._shipInfo ? this._shipInfo() : null; } catch (_e) { env = null; }
-    const lines = ClusterIcons.shipInfoLines(env);
     const card = this._shipCardEl;
-    while (card.firstChild) card.removeChild(card.firstChild);
-    for (const t of lines) {
-      const row = document.createElement('div');
-      row.textContent = t;
-      card.appendChild(row);
-    }
+    this._fillShipLines();
     card.style.display = 'block';
     this._shipCardOpen = true;
     this._shipCardH = (typeof card.offsetHeight === 'number' && card.offsetHeight > 0) ? card.offsetHeight : 76;
@@ -135,8 +155,11 @@ export class ClusterIcons {
     this._placeShipCard();
     // Closes on a click or tap elsewhere and on Esc (Esc closes only this: it is stopped before the pause menu sees it).
     const inside = (t) => { for (let n = t; n; n = n.parentNode) if (n === card || n === this._shipHit || n === this._shipEl || n === this._shipLabelEl || n === this._shipArrowEl) return true; return false; };
-    const onDown = (e) => { if (!inside(e && e.target)) this._closeShipCard(); };
-    const onKey = (e) => { if (e && (e.key === 'Escape' || e.code === 'Escape')) { this._closeShipCard(); if (e.stopPropagation) e.stopPropagation(); if (e.preventDefault) e.preventDefault(); } };
+    const onDown = (e) => { if (this._detailsOn()) return; if (!inside(e && e.target)) this._closeShipCard(); };
+    const onKey = (e) => {
+      if (this._detailsOn()) return;   // details keep the card open: Esc goes on to whoever else listens
+      if (e && (e.key === 'Escape' || e.code === 'Escape')) { this._closeShipCard(); if (e.stopPropagation) e.stopPropagation(); if (e.preventDefault) e.preventDefault(); }
+    };
     if (typeof window !== 'undefined' && window.addEventListener) {
       window.addEventListener('pointerdown', onDown, true);
       window.addEventListener('keydown', onKey, true);
@@ -149,6 +172,7 @@ export class ClusterIcons {
   _closeShipCard() {
     if (this._shipCardOff) { this._shipCardOff(); this._shipCardOff = null; }
     this._shipCardOpen = false;
+    this._shipCardByDetails = false;
     if (this._shipCardEl) this._shipCardEl.style.display = 'none';
   }
 
@@ -692,7 +716,12 @@ export class ClusterIcons {
       this._shipArrowEl = arrow;
       this._shipArrowTri = tri;
       this._shipArrowLabel = alab;
-      const onShipClick = (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.toggleShipCard(); };
+      const onShipClick = (ev) => {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        // With details on, a click on `You` turns details off (and the card goes with it); otherwise it opens or closes the card as before.
+        if (this._detailsOn()) { try { this._youDetails.setOn(false); } catch (_e) { /* the box is gone: close anyway */ } this._closeShipCard(); return; }
+        this.toggleShipCard();
+      };
       for (const t of [hit, lab, tri, alab]) t.addEventListener('click', onShipClick);
     }
     const display = out.onScreen || (out.visible && !(W > 0 && H > 0)) ? 'block' : 'none';
@@ -728,8 +757,18 @@ export class ClusterIcons {
     if (display === 'block') this._shipAnchor = { x: out.x, y: out.y };
     else if (out.edge) this._shipAnchor = { x: out.edge.x, y: out.edge.y };
     if (this._shipCardOpen) {
-      if (display !== 'block' && !out.edge) { this._closeShipCard(); return out; }
+      if (display !== 'block' && !out.edge) { this._closeShipCard(); return out; }   // with details on it comes back below once the marker is
       this._placeShipCard();
+    }
+    // Details on: the card is open whenever the floor shows and the marker (or its edge arrow) is in view; details off again closes a card they opened.
+    if (this._detailsOn()) {
+      if (!this._shipCardOpen && this._visible && (display === 'block' || out.edge)) this.toggleShipCard(true);
+      if (this._shipCardOpen) {
+        this._shipCardByDetails = true;
+        if (!(Date.now() - (this._shipLinesMs || 0) < 1000)) this._fillShipLines();   // held open for a whole visit: the lines follow her
+      }
+    } else if (this._shipCardByDetails) {
+      this._closeShipCard();
     }
     return out;
   }

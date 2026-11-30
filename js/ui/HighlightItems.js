@@ -32,8 +32,8 @@ export const ITEM_IDS = [ID_FAMOUS, ID_COUNTRY, ID_HEAVY];
 export const isMenuId = (id) => ITEM_IDS.includes(id) || FAMILY_IDS.includes(id) || STARLINK_IDS.includes(id);
 
 /** The key's kind names by sky.json class number (RealSkyCard CLASS_NAMES, with 'starlink' for a working row named STARLINK). */
-const KIND_NAMES = ['debris', 'rocket stage', 'dead', 'working', 'satellite', 'unknown'];
-const kindNameOf = (row, clsAt) => (isStarlink(row) ? 'starlink' : KIND_NAMES[row[clsAt]]);
+export const KIND_NAMES = ['debris', 'rocket stage', 'dead', 'working', 'satellite', 'unknown'];
+export const kindNameOf = (row, clsAt) => (isStarlink(row) ? 'starlink' : KIND_NAMES[row[clsAt]]);
 
 /** How many heavy objects the list shows (grouped by family into a few rows; all of them are lit). */
 export const HEAVY_LIST_TOP = 25;
@@ -46,7 +46,7 @@ const CLS_DEBRIS = 0, CLS_STAGE = 1, CLS_DEAD = 2, CLS_WORKING = 3, CLS_SATELLIT
 export const isStarlink = (row) => !!row && row[2] === CLS_WORKING && /^STARLINK/i.test(String(row[1]));
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** A whole number as the panel prints it: no comma under 10,000 ("1527 working sats"; owner 2026-11-27, DECISIONS §113), a comma from 10,000 on ("11,185"). */
-const fmtInt = (v) => { const n = Math.round(v); return Math.abs(n) < 10000 ? String(n) : n.toLocaleString('en-US'); };
+export const fmtInt = (v) => { const n = Math.round(v); return Math.abs(n) < 10000 ? String(n) : n.toLocaleString('en-US'); };
 
 /** "17 Nov 2026" (UTC) from an ISO string, or ''. */
 export function snapshotDate(iso) {
@@ -57,7 +57,7 @@ export function snapshotDate(iso) {
 }
 
 /** Column numbers of the fields this module reads (by name from the catalogue's header, so a column that moves is still found). */
-function columns(cat) {
+export function columns(cat) {
   const f = cat.fields || [];
   const at = (n, d) => { const i = f.indexOf(n); return i >= 0 ? i : d; };
   return { norad: at('norad', 0), name: at('name', 1), cls: at('cls', 2), lenM: at('lenM', 3), massKg: at('massKg', 6), state: f.indexOf('state') };
@@ -65,7 +65,7 @@ function columns(cat) {
 
 const _byNoradCache = new WeakMap();
 /** Map norad -> row for a catalogue (kept per rows array). */
-function byNorad(cat) {
+export function byNorad(cat) {
   let m = _byNoradCache.get(cat.rows);
   if (!m) { m = new Map(); for (const r of cat.rows) m.set(r[0], r); _byNoradCache.set(cat.rows, m); }
   return m;
@@ -132,8 +132,8 @@ export const GROUP_COLOURS = ['#5fd7c8', '#9aa6ff', '#d2b3ff', '#8fe39a', '#7fc8
 export const groupColour = (i) => GROUP_COLOURS[((i % GROUP_COLOURS.length) + GROUP_COLOURS.length) % GROUP_COLOURS.length];
 
 /** The key kinds a group colour may paint (the layer reads `groupKinds`): a family's working and no-status satellites (a dead one added with "Dead" keeps its warm colour). */
-const FAMILY_GROUP_KINDS = ['working', 'satellite'];
-const FAMOUS_GROUP_KINDS = ['working', 'satellite', 'starlink'];
+export const FAMILY_GROUP_KINDS = ['working', 'satellite'];
+export const FAMOUS_GROUP_KINDS = ['working', 'satellite', 'starlink'];
 
 /**
  * The space stations of the Famous list (data/highlights.json `crew.stations`: ISS, Tiangong) by NORAD number: Map norad -> the station's plain name
@@ -400,26 +400,39 @@ const STATE_NAMES = {
 const stateName = (code) => STATE_NAMES[code] || code;
 
 /**
- * The object card's flag (owner 2026-11-28, DECISIONS §114 row 5): the eight GCAT State codes that own 93 % of the catalogue's objects (measured 11-28).
- * The flag is two Unicode regional-indicator letters (the system draws them; no picture files, and Windows shows the two letters instead).
- * The Soviet Union has no flag: it reads "USSR". Any other code (and '' or a non-string) gives null.
+ * The object card's flag (owner 2026-11-28, DECISIONS §114 row 5; widened to every country by §122 row 5, 2026-11-30): every GCAT State code that is
+ * a country. The flag is two Unicode regional-indicator letters (the system draws them; no picture files, and Windows shows the two letters instead).
+ * The table is GCAT's own State -> ISO list (GCAT orgs table, planet4589.org/space/gcat/data/tables/orgs.html, read 2026-11-30): a code that differs
+ * from its ISO letters is spelled out, the rest are their own two letters. The Soviet Union has no flag: it reads "USSR". Organisations (I-*), the
+ * former Czechoslovakia (CSFR, CSSR), ESIB, any other code (and '' or a non-string) give null. The name is the English region name.
  */
-const FLAG_COUNTRIES = {
-  US: { iso: 'US', name: 'United States' }, CN: { iso: 'CN', name: 'China' }, RU: { iso: 'RU', name: 'Russia' }, SU: { iso: null, word: 'USSR', name: 'Soviet Union' },
-  UK: { iso: 'GB', name: 'United Kingdom' }, F: { iso: 'FR', name: 'France' }, J: { iso: 'JP', name: 'Japan' }, IN: { iso: 'IN', name: 'India' },
+const FLAG_ISO = {
+  B: 'BE', BGN: 'BG', CYM: 'KY', D: 'DE', E: 'ES', F: 'FR', HKUK: 'HK', I: 'IT', J: 'JP', L: 'LU', N: 'NO', P: 'PT', S: 'SE', T: 'TH', UAE: 'AE', UK: 'GB',
 };
+const FLAG_SAME = ('AO AR AT AU AZ BD BG BH BM BO BR BW BY CA CH CL CN CO CZ DJ DK DZ EC EE EG FI GR HK HR HU ID IE IL IN IR JO KP KR KW KZ LA LT MA MC ME MN MU '
+  + 'MX MY NG NL NP NZ PE PG PH PK PL QA RO RU RW SA SB SG SI SK TN TR TW UA US UY VE VN ZA').split(' ');
+let regionNames = null;
+/** @param {string} iso two letters @returns {string} the English name of the region, or the letters when the runtime has no name for it */
+function regionName(iso) {
+  try {
+    regionNames = regionNames || new Intl.DisplayNames(['en'], { type: 'region' });
+    return regionNames.of(iso) || iso;
+  } catch (_) { return iso; }
+}
 /** @param {string} code a GCAT State code @returns {{text: string, name: string}|null} */
 export function countryFlag(code) {
-  const c = typeof code === 'string' && Object.prototype.hasOwnProperty.call(FLAG_COUNTRIES, code) ? FLAG_COUNTRIES[code] : null;
-  if (!c) return null;
-  const text = c.iso ? String.fromCodePoint(...[...c.iso].map((ch) => 0x1F1E6 + ch.charCodeAt(0) - 65)) : c.word;
-  return { text, name: c.name };
+  if (typeof code !== 'string') return null;
+  if (code === 'SU') return { text: 'USSR', name: 'Soviet Union' };
+  const has = Object.prototype.hasOwnProperty;
+  const iso = has.call(FLAG_ISO, code) ? FLAG_ISO[code] : (FLAG_SAME.includes(code) ? code : null);
+  if (!iso) return null;
+  return { text: String.fromCodePoint(...[...iso].map((ch) => 0x1F1E6 + ch.charCodeAt(0) - 65)), name: regionName(iso) };
 }
 /** The state codes that read as the same country (a row's `state` for the Soviet Union and for Russia). */
 const stateKey = (code) => (code === 'SU' ? 'RU' : code);
 
 /** The groups of a code family: the list rows. `codes` = the `fam` values it takes; `rows` = [fam code, label, note]; or `by: 'state'` (the top countries). */
-const FAMILY_DEFS = [
+export const FAMILY_DEFS = [
   { id: ID_FAM_NAV, title: 'Navigation', honesty: '',
     tag: 'Satellites that tell phones, ships and planes where they are: GPS (USA), GLONASS (Russia), Galileo (Europe), BeiDou (China).',
     rows: [[11, 'GPS', 'the US system'], [12, 'GLONASS', 'the Russian system'], [13, 'Galileo', 'the European system'], [14, 'BeiDou', 'the Chinese system'],
@@ -436,7 +449,7 @@ for (const d of FAMILY_DEFS) if (!d.codes) d.codes = d.rows.map((r) => r[0]);
 
 const _famCache = new WeakMap();
 /** The catalogue's rows per `fam` code (kept per rows array): Map code -> rows in catalogue order. null when the data has no `fam` column. */
-function familyRows(cat) {
+export function familyRows(cat) {
   let m = _famCache.get(cat.rows);
   if (m === undefined) {
     const fi = (cat.fields || []).indexOf('fam');
@@ -449,7 +462,7 @@ function familyRows(cat) {
 
 
 /** One code family as an item, or null when none of its satellites is in the data. */
-function buildCodeFamily(cat, def, byCode, joined, dead) {
+export function buildCodeFamily(cat, def, byCode, joined, dead) {
   const c = columns(cat);
   const members = [];
   for (const code of def.codes) for (const r of byCode.get(code) || []) members.push(r);
@@ -499,7 +512,7 @@ function buildCodeFamily(cat, def, byCode, joined, dead) {
 }
 
 /** People on board: the two stations (the module lists of the Famous entries data/highlights.json `crew.stations` names) and the crewed ships docked to them on the list's date. */
-function buildCrew(cat, hl) {
+export function buildCrew(cat, hl) {
   const crew = hl && hl.crew;
   if (!crew || !Array.isArray(hl.famous)) return null;
   const m = byNorad(cat);

@@ -27,7 +27,8 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { Constants } from '../core/Constants.js';
 import { fetchData } from '../core/dataUrl.js';
-import { SkyPropagator, WGS72 } from '../systems/SkyPropagator.js';
+import { SkyPropagator, WGS72, GP_HEIGHT_RADIUS_KM, rotateInto } from '../systems/SkyPropagator.js';
+import { ringRule } from './GroupRings.js';
 import { GameClock } from '../systems/GameDate.js';
 import { meoRadialMap, radiusPxForAltKm, chartTextBoxes, chartTextVersion } from './SdaChart.js';
 import { cardFields, CLASS_COLORS, CLASS_NAMES, CLS_STARLINK, isStarlinkRow, MIL_COLOR } from './RealSkyCard.js';
@@ -37,7 +38,7 @@ import { LOOK_IDS, buildLook, ringTextureBytes, dotTextureBytes, lookFromSearch,
 import { devGlareB } from '../core/DevHost.js';
 import {
   FADE_DEFAULT, NAMES_MAX, NAMES_MAX_GLASS, RING_CAP, HL_RING_PX, HL_RING_PX_GLASS, HL_LIT_PX, HL_LIT_PX_GLASS, HL_LIT_LIFT, HL_DIM, kindMask, groupKindOn, NAME_BOX_H, NAME_GAP, STACK_GAP, stackHeight, nameWidthPx, linearRgb, greyLinear, fadedHex,
-  maskOf, litIndexes, groupIndexOf, fillHighlightColours, rowColourInto, placeNames, sideOffset, smoothSpeed, readableNext,
+  maskOf, litIndexes, groupIndexOf, fillHighlightColours, rowColourInto, placeNames, placeMore, sideOffset, smoothSpeed, readableNext,
 } from './SkyHighlight.js';
 
 export { CLASS_COLORS };
@@ -64,6 +65,8 @@ export const HL_FADE_MS = 150;
 export const HL_SLIDE_MS = 200;
 /** A name keeps its place in the name cap this many ms after it appeared, unless it can no longer be placed. */
 export const HL_HOLD_MS = 2000;
+/** The "+N more" box tries this many unplaced names' dots, first to last, for a spot that fits (Sky 48 B4). */
+export const HL_MORE_TRIES = 4;
 /** Show a Highlight element: visible at once, opacity up over HL_FADE_MS. @param {HTMLElement} el */
 function hlShow(el) { el.style.opacity = '1'; el.style.visibility = 'visible'; el.style.transition = `opacity ${HL_FADE_MS}ms linear, visibility 0s`; }
 /** Hide a Highlight element: opacity down over HL_FADE_MS, then hidden (which also stops clicks) when the fade ends. @param {HTMLElement} el */
@@ -78,6 +81,15 @@ export const ORBIT_REFRESH_MS = 2000;
 export const RING_PX = 3;
 export const RING_PX_GLASS = 4;
 export const RING_EDGE_PX = 2;
+/** The group orbit rings (Sky 48 B2): width CSS px mouse / glass, opacity, and at most this many drawn at once (largest groups first). */
+export const GROUP_RING_PX = 1.5;
+export const GROUP_RING_PX_GLASS = 2;
+export const GROUP_RING_OPACITY = 0.55;
+export const GROUP_RING_MAX = 40;
+/** The Mac hover orbit (Sky 48 B3): the hovered dot's orbit, drawn faintly in its kind colour under the pointer (same widths as the group rings). */
+export const HOVER_ORBIT_OPACITY = 0.35;
+/** The rule is run again when the sky clock has moved this far (s) from where a group's nodes were taken: J2 moves Starlink's node 4.7°/day, so the clusters age. */
+export const GROUP_RING_RECLUSTER_S = 30 * 86400;
 /** A double-tap on floor 4 (touch): two taps on the same dot within this many ms and CSS px turn the globe to it (a mouse uses the browser's `dblclick`). */
 export const DOUBLE_TAP_MS = 350;
 export const DOUBLE_TAP_PX = 24;
@@ -248,6 +260,9 @@ export class RealSkyLayer {
     this._posAttr = null;
     this._hiPoints = null;
     this._orbitLine = null;
+    this._hoverOrbit = null;            // Line2 of the hovered dot's orbit (Mac, floor 4; Sky 48 B3), made with the scene
+    this._hoverOrbitRow = -1;           // the row it is filled for, or -1
+    this._hoverOrbitMs = -Infinity;     // wall ms of its last fill
     this._selected = -1;
     this._globePick = null;             // the globe's pick while page 1 is open (null = none kept aside; -1 = she had none)
     this._lastOrbitMs = -Infinity;
@@ -290,7 +305,12 @@ export class RealSkyLayer {
     this._hlAttr = null;                // its BufferAttribute (set on every dot Points while the fade shows)
     this._hlHide = null;                // Uint8Array(N) of the rows hidden from the dot buffer (hideBase), or null
     this._hlGroupIdx = null; this._hlGroupRgb = null; this._hlGroupHex = null;
-    this._hlKindOpts = { kinds: null, starlinkCls: CLS_STARLINK };   // which kinds a group's colour may paint (`groupKinds`; kinds null = Starlink only)
+    this._hlKindOpts = { kinds: null, groupKinds: null, starlinkCls: CLS_STARLINK };   // which kinds a group's colour may paint (`groupKinds`, a group's own `kinds` first; kinds null = Starlink only)
+    this._hlShowMask = null;            // Uint8Array(N): 1 = a lit row drawn though its kind is hidden (`showHidden` on the highlight or a group), or null
+    this._grGroup = null;               // THREE.Group of the group orbit rings (Sky 48 B2), made at the first ring set
+    this._grLines = [];                 // the rings now drawn: { line, groupId, type, ... }
+    this._grCache = new Map();          // group norads signature -> { t, res } (the ring rule's answer, GroupRings.ringRule)
+    this._grLastMs = -Infinity;
     this._hlGrey = greyLinear();
     this._hlFaded = null;               // page 1: each kind's faded canvas colour
     this._hlOverlay = null;
@@ -316,6 +336,8 @@ export class RealSkyLayer {
     this._hlLitBox = { n: 0, a: new Float32Array(4 * RING_CAP) };   // the name boxes and rings drawn this frame (x, y, w, h each), for the city names to keep clear of (`litBoxes`)
     this._hlRingEls = []; this._hlRingShown = [];     // pooled DOM rings and what each last showed {on, x, y, row}
     this._hlNameEls = []; this._hlNameShown = [];
+    this._hlMoreEl = null; this._hlMoreShown = { on: false, x: NaN, y: NaN, text: '' };   // the "+N more" box and what it shows (Sky 48 B4)
+    this._hlMoreN = 0; this._hlMoreOver = false; this._hlMoreXY = { x: 0, y: 0 };
     this._hlScr = { x: 0, y: 0 };
     this._keepOut = null;               // the side panel's box {x0, y0, x1, y1}, CSS px, or null
     this._hlColOn = false;              // true while the fade copy is the colour attribute of the dot Points
@@ -505,12 +527,21 @@ export class RealSkyLayer {
     this._orbitShadow.renderOrder = Constants.RENDER_ORDER.SPACECRAFT_TRANSPARENT - 0.1;
     this._orbitShadow.name = 'real-sky-orbit-shadow';
     this._orbitLine.add(this._orbitShadow);
+    // the Mac hover orbit (Sky 48 B3): a second, fainter ring for the dot under the mouse, with its own geometry (the selected ring keeps its own)
+    const hg2 = new LineGeometry();
+    hg2.setPositions(new Float32Array(3 * (ORBIT_SEGMENTS + 1)));
+    this._hoverOrbit = new Line2(hg2, new LineMaterial({ color: 0xffffff, linewidth: GROUP_RING_PX, transparent: true, opacity: HOVER_ORBIT_OPACITY, depthWrite: false }));
+    this._hoverOrbit.frustumCulled = false;
+    this._hoverOrbit.renderOrder = Constants.RENDER_ORDER.SPACECRAFT_TRANSPARENT - 0.05;
+    this._hoverOrbit.visible = false;
+    this._hoverOrbit.name = 'real-sky-hover-orbit';
     this._ringSize();
 
     if (this._scene && this._scene.add) {
       this._scene.add(this._points);
       this._scene.add(this._hiPoints);
       this._scene.add(this._orbitLine);
+      this._scene.add(this._hoverOrbit);
     }
   }
 
@@ -539,6 +570,8 @@ export class RealSkyLayer {
       this._hiPoints.visible = f4 && sel;
       this._orbitLine.visible = f4 && sel;
     }
+    this._hoverOrbitShow();
+    if (this._grGroup) this._grGroup.visible = f4;
     if (this._canvas) this._canvas.style.opacity = f5 ? '1' : '0';
     if (!f4 && !f5 && (this._hover >= 0 || this._cursorOn)) this.hoverClear();   // another floor, a menu, the opening dive: no hover
     if (!f4) this._hlDomHide();                    // rings and names belong to the globe
@@ -640,6 +673,7 @@ export class RealSkyLayer {
     if (this._selected >= 0) this._moveSelection(t);
     if (this._floor === FLOOR_SDA) this._paint5(t);
     if (this._hl) this._hlFrame(t);
+    if (this._grLines.length) this._ringsTick(t);
     this._hoverTick();
   }
 
@@ -734,6 +768,19 @@ export class RealSkyLayer {
       this._orbitLine.material.linewidth = px;
       this._orbitShadow.material.linewidth = px + RING_EDGE_PX;
     }
+    if (this._hoverOrbit) {                            // the hover orbit: same resolution and width as the group rings
+      const hm = this._hoverOrbit.material, hpx = this._isGlass() ? GROUP_RING_PX_GLASS : GROUP_RING_PX;
+      if (hm.resolution.x !== w || hm.resolution.y !== h) hm.resolution.set(w, h);
+      if (hm.linewidth !== hpx) hm.linewidth = hpx;
+    }
+    if (this._grLines.length) {                        // the group rings: the same resolution, 1.5 px mouse / 2 px glass
+      const gpx = this._isGlass() ? GROUP_RING_PX_GLASS : GROUP_RING_PX;
+      for (const r of this._grLines) {
+        const m = r.line.material;
+        if (m.resolution.x !== w || m.resolution.y !== h) m.resolution.set(w, h);
+        if (m.linewidth !== gpx) m.linewidth = gpx;
+      }
+    }
   }
 
   _fillOrbit(t) {
@@ -748,6 +795,29 @@ export class RealSkyLayer {
     // The ring wears the dot's own kind colour at full strength (plan sky-trio-1118 T1: the old 0.85 white ring was faint over Earth's bright land and cloud).
     this._orbitLine.material.color.set(CLASS_COLORS[this._cls[i]] || '#ffffff');
     this._orbitLine.material.opacity = 1;
+  }
+
+  /**
+   * The Mac hover orbit (Sky 48 B3): shown for the hovered dot (not the selected one, which has its own ring) on floor 4, in its kind colour; filled when the
+   * hover changes and again every ORBIT_REFRESH_MS while shown; hidden when the hover clears (a touch, another floor, the mouse leaving). Cheap when nothing changed.
+   */
+  _hoverOrbitShow() {
+    const o = this._hoverOrbit;
+    if (!o) return;
+    const i = this._hover;
+    const on = i >= 0 && i !== this._selected && !!this._prop && !!this._cls && this._floor === FLOOR_NAVCOM && this.isActive() && this._loadState === 'ready' && this._dive !== true;
+    if (!on) { o.visible = false; this._hoverOrbitRow = -1; return; }
+    const now = this._now();
+    if (this._hoverOrbitRow !== i || now - this._hoverOrbitMs >= ORBIT_REFRESH_MS) {
+      this._hoverOrbitRow = i; this._hoverOrbitMs = now;
+      const S = Constants.SCENE_SCALE, tmp = this._tmp;
+      this._prop.orbitLineInto(i, this.skySeconds(), ORBIT_SEGMENTS, tmp);
+      const buf = o.geometry.attributes.instanceStart.data, arr = buf.array;
+      for (let k = 0; k < ORBIT_SEGMENTS; k++) for (let c = 0; c < 6; c++) arr[6 * k + c] = tmp[3 * k + c] * S;
+      buf.needsUpdate = true;
+      o.material.color.set(CLASS_COLORS[this._cls[i]] || '#ffffff');
+    }
+    o.visible = true;
   }
 
   /* ---------------------------------------------------------------- floor 5 canvas */
@@ -856,8 +926,8 @@ export class RealSkyLayer {
             if (cls[i] !== c || sx[i] !== sx[i]) continue;
             const lit = mask[i] === 1 || i === sel;
             if (lit !== (pass === 1)) continue;
-            if (pass === 1 && gi !== null && groupKindOn(kopts, c)) {   // a group's colour on its lit rows of the kinds it may paint
-              const want = gi[i] >= 0 && gh[gi[i]] ? gh[gi[i]] : own;
+            if (pass === 1 && gi !== null) {   // a group's colour on its lit rows of the kinds it may paint (each group's own `kinds`, Sky 48 B1)
+              const want = gi[i] >= 0 && gh[gi[i]] && groupKindOn(kopts, c, gi[i]) ? gh[gi[i]] : own;
               if (want !== cur) { g.fillStyle = want; cur = want; }
             }
             g.fillRect(sx[i] - half, sy[i] - half, px, px);
@@ -1079,7 +1149,7 @@ export class RealSkyLayer {
       this._hoverMoved = false;
       this._setHover(this.pick(p.x, p.y, { glass: false }));
     }
-    if (this._hover >= 0) this._placeHover();
+    if (this._hover >= 0) { this._placeHover(); this._hoverOrbitShow(); }
   }
 
   /** Make (or clear, -1) the hover: cursor, name text, and show / hide the ring and label. */
@@ -1097,15 +1167,17 @@ export class RealSkyLayer {
       if (this._hoverRing) this._hoverRing.style.display = 'none';
       if (this._hoverLabel) this._hoverLabel.style.display = 'none';
       this._hoverResetShown();
+      this._hoverOrbitShow();
       return;
     }
     const d = this.describe(i);
-    this._hoverText = d ? d.name : '';
+    this._hoverText = d ? (d.flag ? `${d.name} ${d.flag.text}` : d.name) : '';   // the flag right after the name (Sky 48 B6, §122 row 5); the lit names on the globe carry none
     this._hoverBuild();
     if (this._hoverLabel) {
       this._hoverLabel.textContent = this._hoverText;
       this._hoverLabel.style.borderLeftColor = CLASS_COLORS[this._cls[i]] || '#ffffff';
     }
+    this._hoverOrbitShow();
   }
 
   _hoverBuild() {
@@ -1203,7 +1275,7 @@ export class RealSkyLayer {
 
   /**
    * Switch a kind off or on: not drawn on floors 4 and 5 and not pickable while off; saved. Switching off the kind of the object
-   * that is open closes its card and ring. A search still opens a hidden kind's card (an explicit ask).
+   * that is open leaves its card, its dot and its ring open (Sky 48 B5, DECISIONS §122 row 3: hiding a kind never closes the open card). A search still opens a hidden kind's card (an explicit ask).
    * @param {string} name a name from CLASS_NAMES @param {boolean} hide
    */
   setKindHidden(name, hide) {
@@ -1217,7 +1289,6 @@ export class RealSkyLayer {
     this._applyHiddenDraw();
     this._lookReindex();
     this._lastPaintMs = -Infinity;                     // floor 5 repaints at once
-    if (h === 1 && this._selected >= 0 && this._cls && this._cls[this._selected] === k) this.select(-1);
     if (this._card && this._card.refreshKinds) this._card.refreshKinds();
     return h === 1;
   }
@@ -1655,6 +1726,8 @@ export class RealSkyLayer {
     this._hlClock = null;
     this._hlClockSumS = 0;
     this._hlMask = null; this._hlLit = null; this._hlHide = null; this._hlGroupIdx = null; this._hlGroupRgb = null; this._hlGroupHex = null; this._hlFaded = null;
+    this._hlShowMask = null; this._hlKindOpts.groupKinds = null;
+    this._ringsDrop();
     this._hlNameRows = new Int32Array(0); this._hlNameText = [];
     this._hlRestore();
     this._hlDomHide();
@@ -1680,12 +1753,28 @@ export class RealSkyLayer {
    */
   _shownAt(i) {
     if (this._hideCls[this._cls[i]] !== 1) return true;
-    const lm = this._hlGlobeMask();
-    return lm !== null && this._hl.showHidden === true && lm[i] === 1;
+    const sm = this._hlShowMask;
+    return this._hlGlobeMask() !== null && sm != null && sm[i] === 1;
   }
 
-  /** The highlight on draws its lit rows even when the key hides their kind (`showHidden`, on the globe). */
-  _hlShowHidden() { return this._hlGlobeMask() !== null && this._hl.showHidden === true; }
+  /** The highlight on draws some lit rows even when the key hides their kind (`showHidden` on the highlight or on a group, on the globe). */
+  _hlShowHidden() { return this._hlGlobeMask() !== null && this._hlShowMask != null; }
+
+  /**
+   * One byte per row, 1 = lit and drawn although its kind is hidden: every lit row when the highlight itself says `showHidden`, else the lit rows of the
+   * groups that say it (a row in several groups counts when any of them does; Sky 48 B1). Null when none. Built in `_hlBuild`, never per frame.
+   */
+  _showMaskOf(h, mask, groups) {
+    if (h.showHidden === true) return mask;
+    let out = null;
+    for (const g of groups) {
+      if (!g || g.showHidden !== true) continue;
+      if (!out) out = new Uint8Array(mask.length);
+      const set = g.norads instanceof Set ? g.norads : new Set(g.norads || []);
+      for (let i = 0; i < mask.length; i++) if (mask[i] === 1 && set.has(this._rows[i][0])) out[i] = 1;
+    }
+    return out;
+  }
 
   /** The colours the current look draws (linear, 3 per row): the look's own array, else today's palette. */
   _hlSource() { return this._lookData && this._lookData.col ? this._lookData.col : this._lookBaseCol; }
@@ -1693,7 +1782,7 @@ export class RealSkyLayer {
   /** Everything the highlight derives from its sets: the mask, groups, names, hidden rows, the fade copy, page 1's faded colours. Runs on a set, never per frame. */
   _hlBuild() {
     const h = this._hl;
-    if (!h || this._loadState !== 'ready' || !this._rows.length) { this._hlMask = null; return; }
+    if (!h || this._loadState !== 'ready' || !this._rows.length) { this._hlMask = null; this._ringsDrop(); return; }
     const rows = this._rows;
     const mask = maskOf(rows, h.norads);
     this._hlMask = mask;
@@ -1703,6 +1792,10 @@ export class RealSkyLayer {
     this._hlGroupRgb = this._hlGroupIdx ? h.groups.map((g) => (g && g.color ? linearRgb(g.color) : null)) : null;
     this._hlGroupHex = this._hlGroupIdx ? h.groups.map((g) => (g && g.color ? g.color : null)) : null;
     this._hlKindOpts.kinds = kindMask(h.groupKinds, CLASS_NAMES);
+    // per-group fields (Sky 48 B1, I-3): a group's own `kinds` for its colour (else the highlight's `groupKinds`), and its `showHidden` as one byte per row
+    const grs = Array.isArray(h.groups) ? h.groups : [];
+    this._hlKindOpts.groupKinds = grs.some((g) => g && Array.isArray(g.kinds)) ? grs.map((g) => (g ? kindMask(g.kinds, CLASS_NAMES) : null)) : null;
+    this._hlShowMask = this._showMaskOf(h, mask, grs);
     // the names: the rows of `names` (its order is the priority) that are lit
     const rowsOf = [], text = [];
     if (h.names) for (const [norad, label] of h.names) { const r = this.rowOf(norad); if (r >= 0 && mask[r] === 1) { rowsOf.push(r); text.push(String(label)); } }
@@ -1730,9 +1823,142 @@ export class RealSkyLayer {
     this._hlRingShown.forEach((s) => { s.row = -1; });
     this._hlFaded = CLASS_COLORS.map((hex) => fadedHex(hex, h.fade));
     if (h.stage === 'chart') this._hlRestore(); else this._hlPaintCopy();
+    this._ringsBuild();
     this._applyHiddenDraw();
     this._lookReindex();
     this._lastPaintMs = -Infinity;
+  }
+
+  /* ---- group orbit rings (Sky 48 B2): a lit group with `rings: true` draws the orbit planes it flies in, or its turn-back circles when it has no planes (ui/GroupRings.js) */
+
+  /** The ring rule's answer for a set of NORAD numbers at sky time `t`, cached by the set (never per frame): `{ t, res }`, `res` = `ringRule`'s result. Rows the catalogue lacks are skipped. */
+  _ringsOf(norads, t) {
+    const list = Array.isArray(norads) ? norads : Array.from(norads || []);
+    let s1 = 0, s2 = 0;
+    for (const n of list) { s1 += n; s2 = (s2 + (n % 1000003) * (n % 999983)) % 1e12; }
+    const key = `${list.length}:${s1}:${s2}`;
+    const hit = this._grCache.get(key);
+    if (hit && Math.abs(t - hit.t) <= GROUP_RING_RECLUSTER_S) return hit;
+    const p = this._prop, members = [], R2D = 180 / Math.PI;
+    for (const n of list) {
+      const i = this.rowOf(n);
+      if (i < 0) continue;
+      let raan = ((p.raan0[i] + p.dRaan[i] * (t - p.epochS[i])) * R2D) % 360;   // the node at the sky time, not at the epoch (J2 drift)
+      if (raan < 0) raan += 360;
+      members.push({ incDeg: Math.atan2(p.sinI[i], p.cosI[i]) * R2D, raanDeg: raan, e: p.e[i], aKm: p.a[i], dRaanDegS: p.dRaan[i] * R2D });
+    }
+    const entry = { t, res: ringRule(members) };
+    if (this._grCache.size >= 64) this._grCache.clear();
+    this._grCache.set(key, entry);
+    return entry;
+  }
+
+  /** How many orbit planes a set of objects flies in (0 when it is spread: it has turn-back circles instead, or nothing). @param {Iterable<number>} norads */
+  ringCount(norads) {
+    if (!this._prop || !this._rows.length) return 0;
+    const res = this._ringsOf(norads, this.skySeconds()).res;
+    return res.spread ? 0 : res.planes.length;
+  }
+
+  /** The rings now drawn, one entry per line: `{ groupId, type: 'plane'|'circle' }` (a spread group's band is two circle lines, north and south). */
+  ringsDrawn() { return this._grLines.map((r) => ({ groupId: r.groupId, type: r.type })); }
+
+  /** Whether the rings may show now: the globe, with the data in. */
+  _ringsOnFloor() { return this.isActive() && this._loadState === 'ready' && this._floor === FLOOR_NAVCOM; }
+
+  /** Take every group ring off the scene and free it (a clear, a swap, a rebuild). */
+  _ringsDrop() {
+    for (const r of this._grLines) {
+      if (this._grGroup) this._grGroup.remove(r.line);
+      r.line.geometry.dispose(); r.line.material.dispose();
+    }
+    this._grLines = [];
+  }
+
+  /** Write one ring's points (scene units) into its fat line, in place. */
+  _ringFill(r, t) {
+    const S = Constants.SCENE_SCALE, tmp = this._tmp, n = ORBIT_SEGMENTS;
+    if (r.type === 'plane') {
+      const raan = r.raanDeg * Math.PI / 180 + r.driftDegS * (t - r.tBuilt) * Math.PI / 180;
+      for (let k = 0; k <= n; k++) {
+        const th = (k / n) * 2 * Math.PI;
+        rotateInto(r.aKm * Math.cos(th), r.aKm * Math.sin(th), raan, 0, r.cosI, r.sinI, tmp, 3 * k);
+      }
+    } else {
+      const lat = r.latDeg * Math.PI / 180, rad = r.radiusKm;
+      for (let k = 0; k <= n; k++) {
+        const th = (k / n) * 2 * Math.PI;
+        tmp[3 * k] = rad * Math.cos(lat) * Math.cos(th); tmp[3 * k + 1] = rad * Math.sin(lat); tmp[3 * k + 2] = rad * Math.cos(lat) * Math.sin(th);
+      }
+    }
+    const arr = r.line.geometry.attributes.instanceStart.data.array;
+    for (let k = 0; k < n; k++) for (let c = 0; c < 6; c++) arr[6 * k + c] = tmp[3 * k + c] * S;
+    r.line.geometry.attributes.instanceStart.data.needsUpdate = true;
+  }
+
+  /** Make one ring's fat line (group colour, 0.55 opacity, under the tapped ring) and fill it. */
+  _ringAdd(spec, color, t, tBuilt = t) {
+    const lg = new LineGeometry();
+    lg.setPositions(new Float32Array(3 * (ORBIT_SEGMENTS + 1)));
+    const line = new Line2(lg, new LineMaterial({ color: 0xffffff, linewidth: this._isGlass() ? GROUP_RING_PX_GLASS : GROUP_RING_PX, transparent: true, opacity: GROUP_RING_OPACITY, depthWrite: false }));
+    line.material.color.set(color || '#ffffff');
+    line.frustumCulled = false;
+    line.renderOrder = Constants.RENDER_ORDER.SPACECRAFT_TRANSPARENT - 0.2;   // under the tapped ring (0) and its dark edge (-0.1)
+    line.name = 'real-sky-group-ring';
+    const v = this._getViewport();
+    line.material.resolution.set(Math.max(1, v.w || 1), Math.max(1, v.h || 1));
+    const r = { ...spec, line, tBuilt };   // tBuilt = the sky time the plane nodes belong to (a cached rule answer may be older than now)
+    this._ringFill(r, t);
+    if (!this._grGroup) {
+      this._grGroup = new THREE.Group();
+      this._grGroup.name = 'real-sky-group-rings';
+      if (this._scene && this._scene.add) this._scene.add(this._grGroup);
+    }
+    this._grGroup.add(line);
+    this._grLines.push(r);
+  }
+
+  /** Draw the rings of the groups that ask (`rings: true`), at most GROUP_RING_MAX, the biggest groups first. Runs on a set, never per frame. */
+  _ringsBuild() {
+    this._ringsDrop();
+    const h = this._hl;
+    if (!h || h.stage === 'chart' || !Array.isArray(h.groups) || !this._prop) return;
+    const t = this.skySeconds();
+    const ask = [];
+    h.groups.forEach((g, k) => { if (g && g.rings === true && g.norads) ask.push({ g, k, size: g.norads.size !== undefined ? g.norads.size : g.norads.length }); });
+    ask.sort((a, b) => b.size - a.size || a.k - b.k);
+    for (const { g } of ask) {
+      const entry = this._ringsOf(g.norads, t), res = entry.res;
+      const id = g.id;
+      if (!res.spread) {
+        for (const pl of res.planes) {
+          if (this._grLines.length >= GROUP_RING_MAX) break;
+          const inc = pl.incDeg * Math.PI / 180;
+          // the nodes are those of the cached answer's time (entry.t): drawn now, they move on by the drift since then (a swap 20 days on is not 20 days stale)
+          this._ringAdd({ groupId: id, type: 'plane', raanDeg: pl.raanDeg, aKm: pl.aKm, cosI: Math.cos(inc), sinI: Math.sin(inc), driftDegS: pl.driftDegS }, g.color, t, entry.t);
+        }
+      } else {
+        for (const c of res.circles) {
+          for (const sign of [1, -1]) {
+            if (this._grLines.length >= GROUP_RING_MAX) break;
+            this._ringAdd({ groupId: id, type: 'circle', latDeg: sign * c.latDeg, radiusKm: c.heightKm + GP_HEIGHT_RADIUS_KM }, g.color, t);
+          }
+        }
+      }
+    }
+    if (this._grGroup) this._grGroup.visible = this._ringsOnFloor();
+    this._grLastMs = this._now();
+  }
+
+  /** Every ORBIT_REFRESH_MS: each plane's node moves on by its members' mean drift since it was drawn (the circles do not move); a clock far from where the rule ran runs it again. */
+  _ringsTick(t) {
+    const now = this._now();
+    if (now - this._grLastMs < ORBIT_REFRESH_MS) return;
+    this._grLastMs = now;
+    for (const r of this._grLines) {
+      if (Math.abs(t - r.tBuilt) > GROUP_RING_RECLUSTER_S) { this._ringsBuild(); return; }
+    }
+    for (const r of this._grLines) if (r.type === 'plane') this._ringFill(r, t);
   }
 
   /** Fill the layer's own colour copy from the look's colours and put it on every dot Points. */
@@ -1745,7 +1971,7 @@ export class RealSkyLayer {
       this._hlAttr.setUsage(THREE.DynamicDrawUsage);
     }
     const look = this._hl.litLook === true;
-    this._hlOpts = { fade: this._hl.fade, grey: this._hlGrey, selected: this._selected, cls: this._cls, starlinkCls: CLS_STARLINK, groupIdx: this._hlGroupIdx, groupRgb: this._hlGroupRgb, kinds: this._hlKindOpts.kinds, lift: look ? HL_LIT_LIFT : 0, dim: look ? HL_DIM : 1 };
+    this._hlOpts = { fade: this._hl.fade, grey: this._hlGrey, selected: this._selected, cls: this._cls, starlinkCls: CLS_STARLINK, groupIdx: this._hlGroupIdx, groupRgb: this._hlGroupRgb, kinds: this._hlKindOpts.kinds, groupKinds: this._hlKindOpts.groupKinds, lift: look ? HL_LIT_LIFT : 0, dim: look ? HL_DIM : 1 };
     fillHighlightColours(this._hlCol, this._hlSource(), this._hlMask, this._hlOpts);
     this._hlAttr.needsUpdate = true;
     this._hlColOn = true;
@@ -1849,6 +2075,11 @@ export class RealSkyLayer {
     let po = this._hlPlace;
     if (!po) po = this._hlPlace = { max: 0, boxH: NAME_BOX_H, ringPx: 0, vw: 0, vh: 0, keepOut: null, snap: 1, side: null };
     po.max = glass ? NAMES_MAX_GLASS : NAMES_MAX; po.ringPx = ringPx; po.vw = W; po.vh = H; po.keepOut = this._keepOut;
+    // more name stacks in view than the cap: place one fewer, the "+N more" box takes the last place (Sky 48 B4)
+    let cands = 0;
+    for (let k = 0; k < nn; k++) if (this._hlLead[k] === k) cands++;
+    this._hlMoreOver = cands > po.max;
+    if (this._hlMoreOver) po.max--;
     const snap = po.snap = this._snap(); po.side = this._hlSide; po.heights = this._hlStH;
     // a name shown less than HL_HOLD_MS ago keeps its place in the cap (wall time, not sky time); only a readable name is held
     po.keepOut2 = this._clockKeepOut(now);   // the time buttons' box, read from the page (they move: top right today)
@@ -1858,6 +2089,7 @@ export class RealSkyLayer {
     po.hold = hold;
     // each stack of names on one dot is ONE candidate (its lead's point, its widest name, its height); the other members are placed with it
     placeNames(nn, this._hlCx, this._hlCy, this._hlStW, po, this._hlBoxX, this._hlBoxY, this._hlBoxOk);
+    this._hlMoreFrame(po, nn, ringPx);
     // rings
     const lit = this._hlLit, all = lit.length <= RING_CAP, lead = this._hlLead, ord = this._hlOrd;
     const rn = all ? lit.length : nn, rsx = all ? this._hlRingSx : nsx, rsy = all ? this._hlRingSy : nsy;
@@ -1940,7 +2172,7 @@ export class RealSkyLayer {
   /** The kind's colour for a lit row's ring (a group's own colour when it has one and the highlight's `groupKinds` allows the kind; Starlink only by default). */
   _hlRingColour(row) {
     const gi = this._hlGroupIdx;
-    if (gi !== null && groupKindOn(this._hlKindOpts, this._cls[row]) && gi[row] >= 0 && this._hlGroupHex[gi[row]]) return this._hlGroupHex[gi[row]];
+    if (gi !== null && gi[row] >= 0 && groupKindOn(this._hlKindOpts, this._cls[row], gi[row]) && this._hlGroupHex[gi[row]]) return this._hlGroupHex[gi[row]];
     return CLASS_COLORS[this._cls[row]] || '#ffffff';
   }
 
@@ -2003,17 +2235,69 @@ export class RealSkyLayer {
   _hlAnyOn() {
     for (const s of this._hlRingShown) if (s && s.on) return true;
     for (const s of this._hlNameShown) if (s && s.on) return true;
-    return false;
+    return this._hlMoreShown.on;
   }
+
+  /**
+   * "+N more" (Sky 48 B4): with more name stacks in view than the cap, `_hlFrame` placed one fewer and this puts one more box in the name style reading
+   * "+N more" (N = the names in view not placed) at the first unplaced name's dot (the next one when that spot is taken or off screen, at most
+   * HL_MORE_TRIES). Otherwise it hides the box. The box is a label, not a button.
+   */
+  _hlMoreFrame(po, nn, ringPx) {
+    this._hlMoreN = 0;
+    let shown = false, text = '';
+    const out = this._hlMoreXY;
+    if (this._hlMoreOver) {
+      const lead = this._hlLead, ok = this._hlBoxOk;
+      let n = 0;
+      for (let k = 0; k < nn; k++) if (lead[k] >= 0 && ok[lead[k]] !== 1) n++;
+      if (n > 0) {
+        text = `+${n} more`;
+        const w = nameWidthPx(text);
+        for (let k = 0, tries = 0; k < nn && tries < HL_MORE_TRIES; k++) {
+          if (lead[k] !== k || ok[k] === 1) continue;
+          tries++;
+          if (placeMore(nn, this._hlCx, this._hlCy, this._hlStW, po, ok, this._hlCx[k], this._hlCy[k], w, NAME_BOX_H, out)) { shown = true; this._hlMoreN = n; break; }
+        }
+        if (shown) this._hlLitPush(out.x, out.y, w, NAME_BOX_H);
+      }
+    }
+    this._hlMoreAt(shown, out.x, out.y, text);
+  }
+
+  /** The "+N more" box: shown with its top-left at (x, y) with this text, or hidden (fades like a name box). */
+  _hlMoreAt(on, x, y, text) {
+    const s = this._hlMoreShown;
+    let el = this._hlMoreEl;
+    if (!el) {
+      if (!on || !this._doc || !this._doc.body || !this._doc.createElement) return;
+      el = this._doc.createElement('div');
+      el.style.cssText = ['position:fixed', 'left:0', 'top:0', 'display:block', 'visibility:hidden', 'opacity:0', 'pointer-events:none', 'z-index:35', 'max-width:260px', 'box-sizing:border-box', 'padding:3px 7px',
+        'border-radius:4px', 'border-left:3px solid #8a96b0', 'background:rgba(8,12,22,0.88)', 'color:#c8d2ea', 'font-family:var(--font-mono)', 'font-size:12px',
+        'line-height:1.3', 'white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis', 'user-select:none', '-webkit-user-select:none'].join(';');
+      el.id = 'real-sky-hl-more';
+      this._doc.body.appendChild(el);
+      this._hlMoreEl = el;
+    }
+    if (!on) { if (s.on) { hlHide(el); s.on = false; this._hlDomOn = this._hlAnyOn(); } return; }
+    if (s.text !== text) { el.textContent = text; s.text = text; }
+    if (x !== s.x || y !== s.y) { el.style.transform = `translate3d(${x}px, ${y}px, 0)`; s.x = x; s.y = y; }
+    if (!s.on) { hlShow(el); s.on = true; this._hlDomOn = true; }
+  }
+
+  /** How many lit names in view the cap left out, as the "+N more" box reads now (0 when it is not shown). */
+  hlNamesMore() { return this._hlMoreN; }
 
   /** Hide every ring and name box (another floor, page 1, Off). */
   _hlDomHide() {
     this._hlLitBox.n = 0;
     this._hlSpdT = -1;      // off the globe: the speed clock restarts (no sample across the gap)
+    this._hlMoreN = 0;
     if (!this._hlDomOn) return;
     this._hlSince.fill(-1); this._hlSlideSide.fill(-1);   // hidden at once: a name that comes back is new (no hold, no slide)
     for (let k = 0; k < this._hlRingEls.length; k++) { const s = this._hlRingShown[k]; if (s && s.on) { hlHideNow(this._hlRingEls[k]); s.on = false; } }
     for (let k = 0; k < this._hlNameEls.length; k++) { const s = this._hlNameShown[k]; if (s && s.on) { hlHideNow(this._hlNameEls[k]); s.on = false; } }
+    if (this._hlMoreEl && this._hlMoreShown.on) { hlHideNow(this._hlMoreEl); this._hlMoreShown.on = false; }
     this._hlDomOn = false;
   }
 
@@ -2061,14 +2345,15 @@ export class RealSkyLayer {
 
   dispose() {
     this.clearHighlight();
-    for (const o of this._hlRingEls.concat(this._hlNameEls)) if (o && o.parentNode) o.parentNode.removeChild(o);
+    for (const o of this._hlRingEls.concat(this._hlNameEls, [this._hlMoreEl])) if (o && o.parentNode) o.parentNode.removeChild(o);
     this._hlRingEls = []; this._hlRingShown = []; this._hlNameEls = []; this._hlNameShown = []; this._hlDomOn = false;
+    this._hlMoreEl = null; this._hlMoreShown = { on: false, x: NaN, y: NaN, text: '' }; this._hlMoreN = 0;
     this._hlListeners = [];
     this._lookDrop();
     if (this._scene && this._scene.remove) {
-      for (const o of [this._points, this._hiPoints, this._orbitLine]) if (o) this._scene.remove(o);
+      for (const o of [this._points, this._hiPoints, this._orbitLine, this._hoverOrbit, this._grGroup]) if (o) this._scene.remove(o);
     }
-    for (const o of [this._points, this._hiPoints, this._orbitLine]) {
+    for (const o of [this._points, this._hiPoints, this._orbitLine, this._hoverOrbit]) {
       if (o) { o.geometry.dispose(); o.material.dispose(); }
     }
     if (this._orbitShadow) this._orbitShadow.material.dispose();   // its geometry is the ring's, disposed above

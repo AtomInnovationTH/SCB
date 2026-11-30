@@ -218,8 +218,8 @@ export class SkyPropagator {
   }
 }
 
-/** Perifocal (xP, yP) → the game's scene frame (the same matrix as OrbitalMechanics.keplerianToCartesianInto, scene z = -ECI y). */
-function rotateInto(xP, yP, raan, argp, cosI, sinI, out, o) {
+/** Perifocal (xP, yP) → the game's scene frame (the same matrix as OrbitalMechanics.keplerianToCartesianInto, scene z = -ECI y). Exported for GroupRings' drawn planes (Sky 48 B2). */
+export function rotateInto(xP, yP, raan, argp, cosI, sinI, out, o) {
   const cO = Math.cos(raan), sO = Math.sin(raan);
   const cw = Math.cos(argp), sw = Math.sin(argp);
   const l1 = cO * cw - sO * sw * cosI;

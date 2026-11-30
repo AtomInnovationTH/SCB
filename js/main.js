@@ -143,8 +143,7 @@ import { PageRow, createDebrisPage } from './ui/PageRow.js';
 import { AirPage } from './systems/AirPage.js';
 import { RealSkyLayer } from './ui/RealSkyLayer.js';
 import { OpeningDive, diveOn, diveVeil } from './ui/OpeningDive.js';
-import { RealSkyCard, REACH_NAME } from './ui/RealSkyCard.js';
-import { ID_FAMOUS } from './ui/HighlightItems.js';
+import { RealSkyCard } from './ui/RealSkyCard.js';
 import { createStarlinkRims } from './ui/StarlinkRims.js';
 import { HullCamFloor } from './systems/HullCamFloor.js';
 import { RefitPane } from './ui/RefitPane.js';
@@ -2106,13 +2105,10 @@ async function init() {
   // LADDER.ENABLED is false.
   // The real catalogue (data/sky.json, fetched on the first entry to floor 4 or 5) as dots; both floors show/hide it from their
   // activate()/deactivate(). ActiveSatellites' hand-placed template orbits are hidden while it shows (nothing invented on 4-5).
-  // The Highlight menu's "Country" starts on the menu language's country (its flag) until the player picks one in its dropdown (Sky 23 H3, Sky 34 E).
-  // Famous is on when the globe opens (owner 2026-11-24, "turn it on by default"); a non-English menu language opens on Country until the player
-  // picks an item (RealSkyCard._hlDefaultStep). Off or Esc keeps it off until the game reloads.
+  // The globe's panel (Sky 48, DECISIONS §122): a first visit (nothing saved) shows five closed boxes with Famous lit, or the menu language's country (its flag) when it is in
+  // the Country list; after that the card keeps what is ticked itself (RealSkyCard, REAL_SKY_PANEL). Esc unticks every lit box.
   const realSkyCard = new RealSkyCard({
     getFlag: () => settingsManager.getLanguageEntry().flag,
-    onLanguage: (fn) => eventBus.on(Events.LANGUAGE_CHANGED, fn),
-    defaultHighlight: ID_FAMOUS,
     // Starlink layers (Sky 37 plan, Sky 39): the rings / bands / labels of a lit layer; the card passes isGlass and isOn (globe only), the viewport is bound here
     starlinkRims: (o) => createStarlinkRims({ ...o, getViewport: () => ({ w: window.innerWidth, h: window.innerHeight }) }),
     reducedMotion: _prefersReducedMotion,   // no "Launched by" Play under reduced motion
@@ -2147,12 +2143,21 @@ async function init() {
     // F6 fuel reachability: Tsiolkovsky remaining-ΔV SSOT. Optional dep; without it the floor renders as before.
     getMassBudget: () => armManager.getMassBudget(),
   });
-  // The "reach" box at the end of the globe's key shows or hides the blue band around Earth (ReachOrb; owner 2026-11-24, DECISIONS §103 row 5).
-  // Its tick is the orb's own saved switch, not a kind: the `-` steps below route "reach" to it by name.
-  realSkyCard.setReachSwitch({
-    isOn: () => navcomFloor.reachOrb.isEnabled(),
-    setOn: (on) => { navcomFloor.reachOrb.setEnabled(on); realSkyCard.refreshKinds(); },
-  });
+  // The You box at the end of the globe's key (Sky 48, DECISIONS §122 row 6): "range" shows or hides the blue band around Earth (ReachOrb; DECISIONS §103 row 5), "details" draws her own
+  // orbit as a ring and keeps the field card of her ship open (NavcomFloor `youDetails`). Both are their own saved switches, not kinds: the `-` steps reach them through the card's You box.
+  {
+    const redraw = () => realSkyCard.refreshKinds();
+    realSkyCard.setYouSwitches({
+      range: {
+        isOn: () => navcomFloor.reachOrb.isEnabled(),
+        setOn: (on) => { navcomFloor.reachOrb.setEnabled(on); redraw(); },
+      },
+      details: {
+        isOn: () => navcomFloor.youDetails.isOn(),
+        setOn: (on) => { navcomFloor.youDetails.setOn(on); redraw(); },
+      },
+    });
+  }
   // F5 (PROX NET) content orchestrator. Same contract as navcomFloor: built inside the ladder block, injected
   // into LadderController (activates on debrisMode 'tactical', dispatches its 'approach' Space verb).
   // getFocusedCluster is the F6→F5 handoff: the cluster focused on NAVCOM is the corridor target here.
@@ -2957,9 +2962,9 @@ async function init() {
         isHidden: () => _globeClockHidden,
         setHidden: (h) => { _globeClockHidden = h === true; },
       },
-      // The boxes `-` and `+` count (GlobeSteps `globeStepsKinds`, one function the tests build too; Sky 33 review e): the four groups and "reach" last.
-      kinds: globeStepsKinds({ card: realSkyCard, reachName: REACH_NAME, reach: () => navcomFloor.reachOrb }),
-      // A highlight that is on goes off first (Sky 33, the review of Sky 32: its header and "Off" are in the panel the next `-` hides); `+` brings the same item back.
+      // The boxes `-` and `+` count (GlobeSteps `globeStepsKinds`, one function the tests build too): the five top boxes, You last (Sky 48, rule 10).
+      kinds: globeStepsKinds({ card: realSkyCard }),
+      // Every lit box goes off first (the panel that holds the key is the next step); `+` lights the same boxes again in the same colours.
       highlight: { isOn: () => realSkyCard.hlIsOn(), off: () => realSkyCard.hlTurnOff(), restore: (snap) => realSkyCard.hlRestore(snap) },
     });
     if (hud && hud.paneDensity) hud.paneDensity.stepHook = globeSteps;

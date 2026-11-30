@@ -146,6 +146,17 @@ export class NavcomFloor {
     // the orb computed (the REACH pill that used to print it is gone).
     this._lastReachEnv = null;
     if (typeof this._icons.setShipInfo === 'function') this._icons.setShipInfo(() => this._lastReachEnv);
+    // "details" under You (Sky 48, DECISIONS §122 row 6; I-4): her own orbit ring (ReachOrb) and the field card kept open (ClusterIcons). The
+    // orb saves it; main.js hands this object to the panel beside `reachOrb`.
+    this._youDetailsFallback = false;
+    this._youDetails = {
+      isOn: () => (typeof this._orb.isDetails === 'function' ? this._orb.isDetails() : this._youDetailsFallback),
+      setOn: (on) => {
+        if (typeof this._orb.setDetails === 'function') this._orb.setDetails(on === true);
+        else this._youDetailsFallback = on === true;
+      },
+    };
+    if (typeof this._icons.setYouDetails === 'function') this._icons.setYouDetails(this._youDetails);
   }
 
   isActive() { return this._active; }
@@ -153,6 +164,8 @@ export class NavcomFloor {
   get clusterIcons() { return this._icons; }
   get transferWindows() { return this._windows; }
   get reachOrb() { return this._orb; }
+  /** The "details" box under You: `{ isOn(), setOn(on) }` (her own orbit ring and the field card kept open). */
+  get youDetails() { return this._youDetails; }
 
 
   activate() {

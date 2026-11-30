@@ -2,23 +2,22 @@
  * GlobeSteps.js — what the bare `-` and `+` keys do on the globe (floor 4): one calm step per press (owner 2026-11-24, DECISIONS §102 rows 1
  * and 3). From the fullest view to the emptiest:
  *
- *   [panes `+` brought in past the arrival view] … [+1: the score bar] · 0: the view at arrival · −1: a highlight that is on goes off (one step, only
- *   when one is on; Sky 33, the review of Sky 32: the panel that holds its header and "Off" is the next step, so without this the highlight could
- *   not be turned off) · −2: the object panel hidden · −3: the time buttons hidden · −4 …: one ticked box unticked per press, the lowest box first,
- *   until none is ticked. The boxes are the key's
- *   four groups (a group is ONE box, open or closed) and "reach": from the bottom reach, Debris, Rocket stages, Starlink, Satellites (Sky 32, owner
- *   2026-11-24, DECISIONS §104 row 4). The "military" mark is never one of them.
+ *   [panes `+` brought in past the arrival view] … [+1: the score bar] · 0: the view at arrival · −1: every lit box goes off (one step, only
+ *   when one is lit; Sky 33, the review of Sky 32; Sky 48: the panel's colour boxes) · −2: the object panel hidden · −3: the time buttons hidden · −4 …:
+ *   one top box turned off per press, the lowest box first, until none is on. The boxes are the key's five top boxes (a top box is ONE box, open or
+ *   closed): from the bottom You, Famous, Country, Debris, Satellites (Sky 48, owner 2026-11-30, DECISIONS §122 row 3; was Sky 32, §104 row 4). A top box that is
+ *   already off (after the first step Famous and Country are, with nothing lit under them) is skipped. The "military" mark is never one of them.
  *
  * `-` moves one step down, `+` one step up. Above 0 the steps are the ones the pane ladder already had (the mother box and the other
  * panes the room leaves out; PaneDensity.hideRung / up()); the score bar is the first `+` from 0 and the last `-` before 0 (the globe's
- * room no longer shows it, FloorMask `score: 'gone'`). Below 0 each `+` undoes the last step it can: the last unticked box is ticked again
- * (a group comes back exactly as it was before that `-`: a kind the player had unticked stays unticked, which `setTicked(group, true)` does by
- * remembering), then the time buttons come back, then the panel, then the highlight (the same item, with the same Stages / Debris / Dead state: `highlight.off()` hands back a snapshot that `highlight.restore(snapshot)` re-applies; a highlight the player turned on
- * again meanwhile is left alone). A tapped dot shows the panel again by itself (RealSkyCard.setObject): its step is then
+ * room no longer shows it, FloorMask `score: 'gone'`). Below 0 each `+` undoes the last step it can: the last turned-off top box is turned on again
+ * (exactly what was in it before that `-`: a kind the player had unticked stays unticked; the card remembers it), then the time buttons come back,
+ * then the panel, then the lit boxes (the same boxes in the same colours: `highlight.off()` hands back a snapshot that `highlight.restore(snapshot)` re-applies; a box the player lit again meanwhile is left alone). A tapped dot
+ * shows the panel again by itself (RealSkyCard.setObject): its step is then
  * stale and skipped. The rails, the game message line and the page dots are never touched at any step.
  *
  * Leaving the globe (`sync(false)`) gives the panel and the time buttons back and forgets the steps; the ticks stay as the player left them
- * (an untick by `-` is a real untick, saved by the layer like a click on the box).
+ * (an untick by `-` is a real untick, saved by the card like a click on the box).
  *
  * Pure and Node-testable: every collaborator is injected (main.js wires the live ones inside the ladder gate).
  *
@@ -32,25 +31,24 @@
  * @property {() => object|null} mask                the FloorMask (extraRungGroups(), setAttributePane(), attributePaneShown())
  * @property {{isShown: () => boolean, setHidden: (hidden: boolean) => void}} panel   the object panel (shown = on screen and not hidden by a step)
  * @property {{isHidden: () => boolean, setHidden: (hidden: boolean) => void}} clock  the time buttons
- * @property {{ticked: () => string[], setTicked: (name: string, on: boolean) => void}} kinds  the key's boxes (the four groups and "reach"): `ticked()` lists the
- *   ticked boxes that show, top to bottom in the order they are drawn; `setTicked(name, false)` unticks a box and remembers what was ticked in it,
+ * @property {{ticked: () => string[], setTicked: (name: string, on: boolean) => void}} kinds  the key's top boxes (Satellites, Debris, Country, Famous, You): `ticked()` lists the
+ *   ones that are on (or half on), top to bottom in the order they are drawn; `setTicked(name, false)` turns a box off and the card remembers what was ticked in it,
  *   `setTicked(name, true)` brings that back (`globeStepsKinds` builds it)
- * @property {{isOn: () => boolean, off: () => *, restore: (snapshot: *) => void}} [highlight]  the Highlight menu: `isOn()` a menu highlight is on;
- *   `off()` turns it off and returns a snapshot of what it was (item, extras, Dead); `restore(snapshot)` puts the same item back with that state
+ * @property {{isOn: () => boolean, off: () => *, restore: (snapshot: *) => void}} [highlight]  the lit boxes: `isOn()` a box is lit;
+ *   `off()` turns every lit box off and returns a snapshot of them (ids and colours); `restore(snapshot)` lights the same boxes again in the same colours
  */
 
 /**
  * The `kinds` dependency of GlobeSteps for the key (one function, so main.js and the tests build it the same way; Sky 33 review e). The boxes `-` and `+`
- * count are the four groups (a group is ONE box, open or closed) and "reach" last (`card.keyBoxes()`). A group is ticked while any of its kinds is;
- * `-` unticks it and remembers which were ticked, `+` brings exactly those back. The "military" mark is not one of them. "reach" is the orb's switch.
- * @param {{card: {keyBoxes: () => string[], groupState: (id: string) => string, setGroupTicked: (id: string, on: boolean) => void, refreshKinds: () => void},
- *   reachName: string, reach: () => {isEnabled: () => boolean, setEnabled: (on: boolean) => void}}} o `reach` is read at each call (the orb may not exist yet when this is built)
+ * count are the five top boxes (`card.keyBoxes()`, You last; a top box is ONE box, open or closed). A box is on while anything under it is; `-` turns it off and the card
+ * remembers what was on, `+` brings exactly that back (RealSkyCard `setGroupTicked`: You goes through its two switches). The "military" mark is not one of them.
+ * @param {{card: {keyBoxes: () => string[], groupState: (id: string) => string, setGroupTicked: (id: string, on: boolean) => void}}} o
  * @returns {{ticked: () => string[], setTicked: (name: string, on: boolean) => void}}
  */
-export function globeStepsKinds({ card, reachName, reach }) {
+export function globeStepsKinds({ card }) {
   return {
-    ticked: () => card.keyBoxes().filter((n) => (n === reachName ? reach().isEnabled() : card.groupState(n) !== 'off')),
-    setTicked: (n, on) => { if (n === reachName) { reach().setEnabled(on); card.refreshKinds(); } else card.setGroupTicked(n, on); },
+    ticked: () => card.keyBoxes().filter((n) => card.groupState(n) !== 'off'),
+    setTicked: (n, on) => card.setGroupTicked(n, on),
   };
 }
 

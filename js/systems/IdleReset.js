@@ -39,10 +39,12 @@ export const CLEAR_KEYS = Object.freeze([
   StorageKeys.COMMS_STEP,
   StorageKeys.CITY_LABELS,
   StorageKeys.REAL_SKY_HIDDEN,
-  StorageKeys.REAL_SKY_GROUPS,
+  StorageKeys.REAL_SKY_PANEL,
   StorageKeys.REAL_SKY_MIL,
-  StorageKeys.REAL_SKY_COUNTRY,
   StorageKeys.REACH_BAND,
+  StorageKeys.YOU_DETAILS,
+  'sc_real_sky_groups_v1',      // retired by Sky 48 (the panel key holds the open openers): a reset still removes an old one
+  'sc_real_sky_country_v1',     // retired by Sky 48 (the Country list is boxes now)
   'spacecowboy_iss_boss_v1',
   'spacecowboy_starlink_boss_v1',
   'spacecowboy_mission_coach_v1',

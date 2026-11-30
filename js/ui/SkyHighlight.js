@@ -132,13 +132,13 @@ export function groupIndexOf(rows, groups) {
  * number, 1 = a group colour may paint this kind; default: Starlink only. A group colour is how a highlight with groups (DECISIONS §116 row 2, which
  * replaced "highlight, don't recolour") tells them apart: it paints the kinds the highlight's `groupKinds` lists).
  * @param {Float32Array} out @param {Float32Array} src @param {number} i row @param {boolean} lit
- * @param {{fade:number, grey:number[], cls:Uint8Array, starlinkCls:number, groupIdx:(Int16Array|null), groupRgb:(Array<number[]|null>|null), lift?:number, dim?:number, kinds?:(Uint8Array|null)}} o
+ * @param {{fade:number, grey:number[], cls:Uint8Array, starlinkCls:number, groupIdx:(Int16Array|null), groupRgb:(Array<number[]|null>|null), lift?:number, dim?:number, kinds?:(Uint8Array|null), groupKinds?:(Array<Uint8Array|null>|null)}} o
  */
 export function rowColourInto(out, src, i, lit, o) {
   const k = 3 * i;
   if (lit) {
     const gi = o.groupIdx;
-    const rgb = gi !== null && o.groupRgb && groupKindOn(o, o.cls[i]) && gi[i] >= 0 ? o.groupRgb[gi[i]] : null;
+    const rgb = gi !== null && o.groupRgb && gi[i] >= 0 && groupKindOn(o, o.cls[i], gi[i]) ? o.groupRgb[gi[i]] : null;
     if (rgb) { out[k] = rgb[0]; out[k + 1] = rgb[1]; out[k + 2] = rgb[2]; }
     else {
       const lift = o.lift || 0, r = src[k], g = src[k + 1], b = src[k + 2];
@@ -151,9 +151,14 @@ export function rowColourInto(out, src, i, lit, o) {
   }
 }
 
-/** Whether a group's colour may paint a lit row of class `c` under opts `o` (`o.kinds`; absent = Starlink only). Page 1's painter and the ring colour ask here too. */
-export function groupKindOn(o, c) {
-  return o.kinds ? o.kinds[c] === 1 : c === o.starlinkCls;
+/**
+ * Whether a group's colour may paint a lit row of class `c` under opts `o`. Group `g` (an index into the highlight's groups, Sky 48 B1) may have its own
+ * kind mask in `o.groupKinds[g]`; without one, `o.kinds` (the highlight's `groupKinds`); absent = Starlink only. Page 1's painter and the ring colour ask here too.
+ */
+export function groupKindOn(o, c, g) {
+  const own = g !== undefined && g >= 0 && o.groupKinds ? o.groupKinds[g] : null;
+  const m = own || o.kinds;
+  return m ? m[c] === 1 : c === o.starlinkCls;
 }
 
 /** The kind mask for `groupKinds` (key kind names): a byte per entry of `classNames`, 1 = listed. Absent or not an array = null (Starlink only). @param {string[]|undefined} kinds @param {string[]} classNames @returns {Uint8Array|null} */
@@ -267,4 +272,35 @@ export function placeNames(n, sx, sy, wid, o, outX, outY, outOk) {
   }
   if (side) for (let i = 0; i < n; i++) if (outOk[i] !== 1) side[i] = -1;   // not placed (no spot, or past the cap)
   return placed;
+}
+
+/**
+ * Place ONE more box (the "+N more" box, Sky 48 B4) after a `placeNames` call, by the same rule: to the left of the ring at (cx, cy), on screen,
+ * clear of the keep-outs and of every box and ring that call placed (same `n`, `sx`, `sy`, `wid`, `o`, `outOk` as that call; it reads the boxes that
+ * call left in its scratch, so nothing may call `placeNames` in between). It takes no slot of the cap. No allocation.
+ * @param {number} n candidates of the `placeNames` call @param {ArrayLike<number>} sx @param {ArrayLike<number>} sy @param {ArrayLike<number>} wid
+ * @param {object} o the same options @param {Uint8Array|number[]} outOk the placed flags that call wrote
+ * @param {number} cx ring centre @param {number} cy @param {number} w box width @param {number} h box height
+ * @param {{x:number, y:number}} out gets the box's left / top (on the `o.snap` grid)
+ * @returns {boolean} true when it fits
+ */
+export function placeMore(n, sx, sy, wid, o, outOk, cx, cy, w, h, out) {
+  if (!(cx === cx) || !(cy === cy)) return false;
+  const h0 = o.boxH || NAME_BOX_H, hs = o.heights || null, gap = o.gap === undefined ? NAME_GAP : o.gap, r = o.ringPx / 2;
+  const ko = o.keepOut || null, ko2 = o.keepOut2 || null, snap = o.snap > 0 ? o.snap : 1;
+  for (let j = 0; j < n; j++) {
+    if (outOk[j] === 1 && boxesOverlap(cx - r, cy - r, o.ringPx, o.ringPx, rawX[j], rawY[j], wid[j], hs ? hs[j] : h0)) return false;
+  }
+  sideOffset(SIDE_LEFT, w, h, o.ringPx, gap, _off);
+  const bx = cx + _off.x, by = cy + _off.y;
+  if (bx < 4 || by < 4 || bx + w > o.vw - 4 || by + h > o.vh - 4) return false;
+  if (ko && boxesOverlap(bx, by, w, h, ko.x0, ko.y0, ko.x1 - ko.x0, ko.y1 - ko.y0)) return false;
+  if (ko2 && boxesOverlap(bx, by, w, h, ko2.x0, ko2.y0, ko2.x1 - ko2.x0, ko2.y1 - ko2.y0)) return false;
+  for (let j = 0; j < n; j++) {
+    if (outOk[j] !== 1) continue;
+    if (boxesOverlap(bx, by, w, h, rawX[j], rawY[j], wid[j], hs ? hs[j] : h0)) return false;
+    if (boxesOverlap(bx, by, w, h, sx[j] - r, sy[j] - r, o.ringPx, o.ringPx)) return false;
+  }
+  out.x = Math.round(bx * snap) / snap; out.y = Math.round(by * snap) / snap;
+  return true;
 }

@@ -46,15 +46,18 @@ export const StorageKeys = {
   CITY_LABELS: 'sc_city_labels_visible',
   /** RealSkyLayer: the legend kinds she switched off on floors 4-5 (JSON list of kind names; missing or bad = all shown). */
   REAL_SKY_HIDDEN: 'sc_real_sky_hidden_v1',
-  /** RealSkyCard: which key groups are open on the globe (Satellites, Debris; JSON list of group ids; missing or bad = all closed; Sky 32, DECISIONS §104 row 1). PLAYER-owned. */
-  REAL_SKY_GROUPS: 'sc_real_sky_groups_v1',
+  /** RealSkyCard: everything the floor 4 globe panel keeps in one JSON text (PanelState.serialise: the lit colour boxes with their colours, the top boxes' memories, the "with ..."
+   *  boxes, the open openers, the Starlink year and filing; missing or unreadable = a first visit: five closed boxes with Famous lit). Sky 48, DECISIONS §122 rows 3 and 7.
+   *  Replaces REAL_SKY_GROUPS ('sc_real_sky_groups_v1', the open groups) and REAL_SKY_COUNTRY ('sc_real_sky_country_v1', the Country pick), which nothing reads now. PLAYER-owned. */
+  REAL_SKY_PANEL: 'sc_real_sky_panel_v1',
   /** RealSkyLayer: the "military" box inside Satellites ('1' = on, rings drawn; missing or anything else = off; Sky 32, DECISIONS §104 row 3). PLAYER-owned. */
   REAL_SKY_MIL: 'sc_real_sky_mil_v1',
-  /** RealSkyCard: the country picked in the Highlight menu's "Country" dropdown (a flag code: 'USA', 'RUS', 'EUR' ...; missing or unknown = the menu language's country, else USA; Sky 34 E). PLAYER-owned. */
-  REAL_SKY_COUNTRY: 'sc_real_sky_country_v1',
   /** ReachOrb: the "reach" tick box at the end of the globe's key (the blue band around Earth): '0' = switched off; missing or anything else = on
    *  (owner 2026-11-24, DECISIONS §103 row 5). PLAYER-owned: a New player reset removes it. */
   REACH_BAND: 'sc_reach_band_v1',
+  /** ReachOrb / ClusterIcons: the "details" box under You on the globe's key (her own orbit drawn as a ring, the field card kept open): '1' = on;
+   *  missing or anything else = off (Sky 48, DECISIONS §122 row 6). PLAYER-owned: a New player reset removes it. */
+  YOU_DETAILS: 'sc_you_details_v1',
   /** BlackPatchHeal's ring of the last 20 "centre went black on F4/F5" records (detected, which repair step healed it).
    *  Device-owned diagnostics, never in the run save; read back from the owner's browser
    *  (BLACK_SCREEN_TRIAGE.md, Producer 4). */
