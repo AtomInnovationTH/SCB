@@ -135,10 +135,11 @@ export const Events = {
   /** Boss resolved. Payload: { outcome: 'intercept'|'decline'|'miss', cleared, total } */
   ISS_BOSS_RESOLVED:  'iss:bossResolved',
 
-  // CH9 STARLINK FRAGMENTATION BOSS
-  /** Boss engaged: N Starlink frags burst-spawned. Payload: { threatIds: number[], windowMin: number } */
+  // CH9 STARLINK BREAK-UP BOSS (plan route-1130-starlink, DECISIONS §121; the clock is SHIP DAYS)
+  /** The dead satellite broke up (about 12+ ship days after Houston's warning): the cloud's pieces are out there, none laid yet.
+   *  Payload: { threatIds: [] (always empty now), pieces: number, breakupDay: number (ship day), ringDays: number (days to close into a ring) } */
   STARLINK_BOSS_STARTED:  'starlink:bossStarted',
-  /** Containment window closing — final warning. Payload: { remainingMin, cleared, total } */
+  /** 3 ship days or fewer until the cloud closes into a ring — the last line. Payload: { remainingDays, cleared, total } */
   STARLINK_BOSS_IMMINENT: 'starlink:bossImminent',
   /** Boss resolved. Payload: { outcome: 'contained'|'partial'|'cascade', cleared, total } */
   STARLINK_BOSS_RESOLVED: 'starlink:bossResolved',

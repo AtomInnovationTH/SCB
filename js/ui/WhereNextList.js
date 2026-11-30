@@ -188,6 +188,7 @@ export class WhereNextList {
     const r = this.focusedRow();
     if (!r || !r.selectable) return null;
     if (r.kind === 'wait') return 'WAIT';
+    if (r.kind === 'boss') return typeof r.chip === 'string' && r.chip ? r.chip : 'FLY THERE';       // a boss's row (plan route-1130 lane B): its own word, else FLY THERE
     return r.kind === 'stay' ? 'STAY' : (r.kind === 'call' ? 'CALL' : (r.kind === 'push' ? 'PUSH' : 'FLY THERE'));
   }
 

@@ -48,6 +48,17 @@ export function devStartMission(loc = globalThis.location) {
 }
 
 /**
+ * `?boss=starlink` (dev host only; plan route-1130-starlink W2): a NEW game starts at the boundary into the Starlink break-up mission
+ * (`Constants.STARLINK_BOSS.MISSION`, 9) with the start kit, through `installDevStart`, so the boss can be played without 40 catches.
+ * False for any other value or a public host. `?seed=N` (read by main.js) makes the cloud and the field repeatable.
+ * @param {{protocol?:string, hostname?:string, search?:string}|null|undefined} [loc]
+ * @returns {boolean}
+ */
+export function devStartBoss(loc = globalThis.location) {
+  return new URLSearchParams(devSearch(loc)).get('boss') === 'starlink';
+}
+
+/**
  * The floor 4 glare balance, variant b (owner 2026-11-22, DECISIONS §88: the Sun's glare, the ocean glint, the limb haze and the
  * atmosphere limb took attention from the dots; his pick "Use the softer look"): the game's look everywhere, so true by default and on
  * the public site. `?glare=0` on a dev host gives the old look. SunLight, Earth and RealSkyLayer each read it; it applies on floor 4 and up.

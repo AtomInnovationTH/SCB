@@ -86,8 +86,11 @@ class PersistenceManager {
         // Codex unlock/seen state (gather: CodexSystem).
         codex: data.codex ?? null,
         // Mission-coach chapter completion {version, completedByMission} (gather: MissionCoach): "coached once" holds across
-        // reload+CONTINUE only if listed here. (Bosses' issBoss/starlinkBoss are intentionally NOT persisted — per-run.)
+        // reload+CONTINUE only if listed here. (The ISS boss's issBoss is intentionally NOT persisted: it is per-run.)
         missionCoach: data.missionCoach ?? null,
+        // Starlink break-up boss (gather: StarlinkCascadeBoss, plan route-1130-starlink C10): the warning, the seed of the cloud, the pieces
+        // caught and the group she is at, over weeks of ship days, so a reload keeps the run; `completed` rides with it.
+        starlinkBoss: data.starlinkBoss ?? null,
         // Glossary first-use seen-state (gather: GlossaryState).
         glossary: data.glossary ?? null,
         // Zoom Ladder view `{ floor, z01 }` the player left (gather: main.js, LadderController.viewState, ONLY while

@@ -373,10 +373,12 @@ export class FmaStrip {
           ? `Resupply satellite on its way ${DOT} day ${t.day} of ${t.days}`
           : (t && Number.isFinite(t.toKm) && Number.isFinite(t.day) && Number.isFinite(t.days) && t.days >= 1)
           ? (t.wait === 'power'
-            ? (t.dir < 0 ? 'Descent paused: no power to turn' : 'Climb paused: no power to turn')
+            ? (t.along ? 'Flight paused: no power to turn' : t.dir < 0 ? 'Descent paused: no power to turn' : 'Climb paused: no power to turn')
             : t.wait === 'nose'
-              ? (t.dir < 0 ? 'Descent paused: nose not backward' : 'Climb paused: nose not forward')
-              : `${t.dir < 0 ? 'Descending' : 'Climbing'} to ${Math.round(t.toKm)} km ${DOT} day ${t.day} of ${t.days}`)
+              ? (t.along ? 'Flight paused: nose not forward' : t.dir < 0 ? 'Descent paused: nose not backward' : 'Climb paused: nose not forward')
+              : t.along
+                ? `Along the orbit ${DOT} day ${t.day} of ${t.days}`        // a leg that stays at its height (a boss's cloud leg): no climb
+                : `${t.dir < 0 ? 'Descending' : 'Climbing'} to ${Math.round(t.toKm)} km ${DOT} day ${t.day} of ${t.days}`)
           : 'Burning to the next field';
       } else if (named) {
         this._plainText = rangeText === NO_RATE ? `Autopilot to ${named}` : `Autopilot to ${named} ${DOT} ${rangeText}`;

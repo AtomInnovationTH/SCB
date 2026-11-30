@@ -1898,11 +1898,11 @@
       ],
       "i18n": {
         "title": "Cascade Contained",
-        "shortText": "You swept a fresh fragmentation cloud before it could seed a Kessler cascade.",
-        "fullText": "When a satellite breaks up, the danger is not the first cloud but the second: fragments striking other objects, each hit breeding more debris until a shell turns unusable for generations. That runaway is the Kessler syndrome, and the window to stop it is short.\n\nSweeping a fresh cloud fast is the single highest-leverage move a debris tug can make, because you remove the seeds before they multiply. Here, speed matters more than tonnage. You caught this one in time; the fragments that would have spawned the next collision are in your cradle instead of loose in the shell.",
+        "shortText": "You caught about half of a fresh fragmentation cloud before it closed into a ring round the orbit.",
+        "fullText": "When a satellite breaks up, the danger is not the first cloud but the second: fragments striking other objects, each hit breeding more debris until a shell turns unusable for generations. That runaway is the Kessler syndrome, and the time to stop it is short.\n\nA fresh cloud does not stay put. Pieces with slightly different speeds drift apart along the orbit for about two and a half weeks, then close into a ring round the whole orbit, where every piece crosses the path of every other satellite in the shell. Sweeping a cloud while it is still spreading, a piece at a time, is the single highest-leverage move a debris tug can make, because you remove the seeds before they multiply. Here, days matter more than tonnage. You caught about half in time; those fragments are in your hold instead of loose in the shell.",
         "realWorld": "ADR rationale; fragmentation-cloud risk characterised in ESA and NASA debris models.",
         "trlRationale": "ADR rationale; fragmentation-cloud risk is well-characterised.",
-        "unlockHint": "Contain a fresh fragmentation cloud before it cascades."
+        "unlockHint": "Catch about half of a fresh fragmentation cloud before it closes into a ring."
       }
     },
     {
@@ -2144,11 +2144,11 @@
       ],
       "i18n": {
         "title": "Cascade Loose",
-        "shortText": "Too many fragments escaped the sweep, and the collisional cascade is now feeding itself.",
-        "fullText": "Donald Kessler warned in 1978 that past a critical density, debris collisions become self-sustaining: each impact throws off fragments that cause further impacts, faster than drag can clear them. A runaway cascade can leave an entire orbital shell unusable for generations.\n\nThis cloud got away from you. Enough fragments stayed loose to keep seeding new collisions, and the shell will pay for it long after this mission ends. Every piece you did clear lowered the density a little and bought a little time, which is not nothing. The lesson is speed: against a fresh cloud, arriving early beats arriving strong.",
+        "shortText": "Too few pieces were caught before the cloud closed into a ring, and the rest stay up there for months to years.",
+        "fullText": "Donald Kessler warned in 1978 that past a critical density, debris collisions become self-sustaining: each impact throws off fragments that cause further impacts, faster than drag can clear them. A runaway cascade can leave an entire orbital shell unusable for generations.\n\nThis cloud got away from you. Enough pieces stayed loose to keep seeding new collisions, and the shell will pay for it for months to years, until drag brings them down. Every piece you did catch lowered the density a little, which is not nothing. The lesson is days: a cloud spreads along the orbit for about two and a half weeks and then closes into a ring, and against a fresh cloud, arriving early beats arriving strong.",
         "realWorld": "Kessler syndrome (1978); the 2009 Iridium-Cosmos collision is the best-known real debris-producing collision.",
         "trlRationale": "Kessler syndrome (1978): established theory; real collisions seen (2009 Iridium-Cosmos).",
-        "unlockHint": "Let a fragmentation cloud slip into a cascade."
+        "unlockHint": "Let a fragmentation cloud close into a ring with most of it still loose."
       }
     },
     {

@@ -48,9 +48,9 @@ import {
   jobSupplementCr, insurerPayLine, partTakenLine, partPayCr, insurerRows, nextRemovalTier, pressDue, insurerDue, partDue, recordPosted, recordClosed, newBoardState,
   boardToSave as jobBoardToSave, toSave as jobToSave, boardFromSave as jobBoardFromSave, JOBS, partGoesByCapsule, capsulesMassKg, capsuleMassKg, capsuleCanDrop, capsulePriceCr, capsuleDropLine, capsuleTooHighLine,
 } from './JobsBoard.js';
-import { buildWhereNextRows, STAY_ID, CALL_ID, PUSH_KIND, PUSH_PREFIX, OPEN_LINE, BERTH_LINE, BERTH_MISSION_LINE, STUCK_CALL_LINE, kgText, daysText } from './WhereNextRows.js';
+import { buildWhereNextRows, STAY_ID, CALL_ID, PUSH_KIND, PUSH_PREFIX, EXTRA_PREFIX, OPEN_LINE, MID_OPEN_LINE, BERTH_LINE, BERTH_MISSION_LINE, STUCK_CALL_LINE, kgText, daysText } from './WhereNextRows.js';
 import { salvageGasKg, coldGasKgToPool, coldGasPoolToKg, engineGasKg } from './ResourceSystem.js';
-import { realThrustN } from './TripProfile.js';
+import { realThrustN, readyPlan, tripDragAreaM2 } from './TripProfile.js';
 import { shipFramePos } from './RoutePlanner.js';
 import { suggestCargoArm } from './CoMCalculator.js';
 import { shipWear } from './ShipWear.js';
@@ -227,6 +227,12 @@ export class GameFlowManager {
      * @type {{debrisId: number|string, elapsedS: number, start: () => void}|null}
      */
     this._pendingMissionStart = null;
+
+    /**
+     * Plan route-1130 lane B: the rows a boss adds to the "where next" list (`setExtraRowsSource`); null = none.
+     * @type {{rows: Function, pick?: Function, arrived?: Function, departed?: Function, satellitesOpen?: Function}|null}
+     */
+    this._extra = null;
 
     /**
      * Seconds of running gameplay the ship has been stranded (both gas tanks empty, no way to buy a resupply —
@@ -2341,7 +2347,7 @@ export class GameFlowManager {
     const toSat = !!(reg && typeof reg.satelliteById === 'function' && reg.satelliteById(field.id));
     const fromBerth = !!(reg && typeof reg.isBerthed === 'function' && reg.isBerthed());
     const fromFree = !!(reg && typeof reg.isFree === 'function' && reg.isFree());       // the free place of a push-down is no field to start a mission at
-    return !!this._trip.begin(() => {
+    const began = !!this._trip.begin(() => {
       const leg = this._trip.lastLeg;
       this._trip.lastLeg = null;
       if (leg) gameState.shipDays += leg.days;
@@ -2357,6 +2363,8 @@ export class GameFlowManager {
       this._runDeferredBoundary();
       if (leg) this.saveGame();
     }, { field });
+    if (began) this._extraDeparted();                           // plan route-1130 lane B: a boss forgets the pieces she leaves, only once the trip has really begun
+    return began;
   }
 
   /**
@@ -3808,7 +3816,172 @@ export class GameFlowManager {
       job: this._jobForRows(),                                              // the jobs board's line and the tag on its field's row
       station: this._stationRowsOpts(),                                     // route-1101 lane S2: the wait row and the station field's note
       capsule: this._capsuleRowsOpts(),                                     // route-1107-d2 D-B5: the part goes home by reentry capsule (no station note; the satellite row's capsule note)
+      extra: this._extraRows(),                                             // plan route-1130 lane B: the rows a boss adds
+      satellitesOpen: this._satellitesOpen(),                               // ... and whether the satellites can be picked with no mission start owed
     };
+  }
+
+  // ---- plan route-1130 lane B: rows a boss adds to the list, picks of them, the list opened mid-mission ----
+
+  /**
+   * A boss gives the "where next" list its own rows (the Starlink break-up). `src.rows(ctx)` answers rows with ids starting `x:` (see
+   * `buildWhereNextRows` `extra`); `src.pick(id, ctx)` answers `{plan, altKm}` (a trip to the free place at that height, flown with that plan),
+   * `{wait: {days, altKm, line}}`, `{stay: true}` or null (refused); `src.arrived(id, leg)` runs on the end of such a trip or wait and may answer
+   * `{stayHere: true}`; `src.departed()` runs right after a trip or wait to a field, satellite or push height has begun; `src.satellitesOpen()` true
+   * opens the resupply satellite rows with no mission start owed. Null removes the source.
+   * @param {{rows: Function, pick?: Function, arrived?: Function, departed?: Function, satellitesOpen?: Function}|null} src
+   */
+  setExtraRowsSource(src) { this._extra = src || null; }
+
+  /**
+   * @private What a boss's rows are priced from: her mass, thrust, Isp and gas now, her drag area, where she is, and the two pricing
+   * helpers (`planTo(altKm)`: the registry's plan to a height at the free place; `readyPlan(args)`: `TripProfile.readyPlan`, handed over so a boss
+   * never imports it).
+   * @returns {object|null} null without a registry
+   */
+  _extraCtx() {
+    const reg = this._refs && this._refs.fieldRegistry;
+    if (!reg) return null;
+    const inp = typeof reg.burnInputs === 'function' ? reg.burnInputs() : null;
+    const player = this._refs.player;
+    const herAltKm = typeof reg.altitudeKm === 'function' && Number.isFinite(reg.altitudeKm()) ? reg.altitudeKm() : NaN;
+    return {
+      shipDays: gameState.shipDays,
+      massKg: inp ? inp.massKg : NaN, thrustN: inp ? inp.thrustN : NaN, ispS: inp ? inp.ispS : NaN, gasAboardKg: inp ? inp.gasAboardKg : 0,
+      areaM2: tripDragAreaM2(player ? player._flowerThetaRad : undefined),
+      herAltKm,
+      atFreePlace: typeof reg.isFree === 'function' && reg.isFree(),
+      owed: this.missionStartOwed(),
+      berthed: typeof reg.isBerthed === 'function' && reg.isBerthed(),
+      planTo: (altKm) => reg.planTo({ id: FREE_ID, altKm }, { cos: 1 }),
+      readyPlan,
+    };
+  }
+
+  /** @private The rows the extra-rows source gives now ([] without a source, a registry or when it throws: the list must never break on a boss). */
+  _extraRows() {
+    const src = this._extra;
+    if (!src || typeof src.rows !== 'function') return [];
+    const ctx = this._extraCtx();
+    if (!ctx) return [];
+    try {
+      const rows = src.rows(ctx);
+      return Array.isArray(rows) ? rows : [];
+    } catch (e) {
+      console.error('[GameFlowManager] extra rows source:', e);
+      return [];
+    }
+  }
+
+  /** @private The source says the satellite rows may be picked with no mission start owed. */
+  _satellitesOpen() {
+    const src = this._extra;
+    if (!src || typeof src.satellitesOpen !== 'function') return false;
+    try { return src.satellitesOpen() === true; } catch (e) { console.error('[GameFlowManager] satellitesOpen:', e); return false; }
+  }
+
+  /** @private A trip or wait to a field, satellite or push height has begun: the source forgets and removes the pieces she leaves (never called for an `x:` pick or a called satellite). */
+  _extraDeparted() {
+    const src = this._extra;
+    if (!src || typeof src.departed !== 'function') return;
+    try { src.departed(); } catch (e) { console.error('[GameFlowManager] extra departed:', e); }
+  }
+
+  /**
+   * Open the "where next" list by itself, outside a mission boundary (the Starlink boss: every piece of the group she is at is caught, let go or
+   * far). Only with the list available and her idle: no trip, no wait, not already choosing, no catch still at the nose waiting. A mission start
+   * that is owed stays owed (the choice carries the scorer's check; it starts nothing of its own otherwise).
+   * @returns {boolean} true = the list is open
+   */
+  openWhereNextNow() {
+    const r = this._refs;
+    const reg = r && r.fieldRegistry;
+    if (!reg || typeof reg.isOn !== 'function' || !reg.isOn() || !this._whereNextOn || this._demoEnded) return false;
+    if (!gameState.isGameplay() || this._trip.isActive()) return false;
+    if (this._pendingMissionStart || this._noseCanLeash()) return false;
+    const owed = this.missionStartOwed();
+    this._syncTripDeps();
+    if (!owed) eventBus.emit(Events.COMMS_MESSAGE, { text: MID_OPEN_LINE, priority: 'info', _keep: true });
+    this._openWhereNext(owed ? () => { scoringSystem.checkMissionTransition(); } : () => {}, { said: !owed });
+    return this._trip.isChoosing();
+  }
+
+  /**
+   * @private An `x:` row was picked. The row must be on the list and selectable; the source decides (`pick`): a trip to the free place at its
+   * height with ITS plan (the row's gas and days are what the trip bills and adds), a wait with its own line, Stay with the group she is at, or
+   * a refusal (the list comes back). A berth is handled as `_pickPush` does. No `FIELD_ARRIVED` anywhere: this is no field.
+   * @param {string} id @param {object} choice the open choice @param {() => void} start the mission transition kept @param {object|null} berth
+   * @returns {boolean} true = the trip or wait began, or she stays
+   */
+  _pickExtra(id, choice, start, berth) {
+    const trip = this._trip;
+    const reg = this._refs && this._refs.fieldRegistry;
+    const src = this._extra;
+    if (!reg || !src || typeof src.pick !== 'function') return false;
+    const row = this._extraRows().find((x) => x.id === id);
+    if (!row || !row.selectable) return false;
+    const atSat = !!berth && !(typeof reg.berthedHere === 'function' && reg.berthedHere());
+    const ctx = this._extraCtx();
+    this._syncTripDeps();
+    trip.leaveChoice();                                                    // idle again, so `begin` accepts the trip
+    let res = null;
+    try { res = src.pick(id, ctx); } catch (e) { console.error('[GameFlowManager] extra pick:', e); }
+    const back = () => { trip.choose(choice, { again: true }); return false; };
+    if (!res) return back();
+    if (res.stay === true) {
+      if (atSat) return back();                                           // the satellite she flew to is no place to stay at
+      if (berth) { this._leaveBerth(berth); this._clearBerth(); }         // a called satellite: the field is hers again
+      start();
+      this._runDeferredBoundary();
+      this.saveGame();
+      return true;
+    }
+    const fromBerth = atSat;
+    const done = () => this._extraArrived(id, start, fromBerth);
+    let began = false;
+    if (res.wait && res.wait.days > 0) {
+      began = trip.beginWait(done, { days: res.wait.days, altKm: res.wait.altKm, line: res.wait.line });
+    } else if (res.plan && Number.isFinite(res.altKm)) {
+      began = trip.begin(done, {
+        field: { id: FREE_ID, altKm: res.altKm }, plan: res.plan,
+        ...(typeof res.line === 'string' ? { line: res.line } : {}), ...(typeof res.arrivedLine === 'string' ? { arrivedLine: res.arrivedLine } : {}),
+      });
+    }
+    if (began) {
+      if (berth) this._leaveBerth(berth);
+      return true;
+    }
+    return back();
+  }
+
+  /**
+   * @private An `x:` trip or wait ended (no `FIELD_ARRIVED`: the ISS boss and the station hand-over see nothing). The days go on the ship's clock,
+   * the station gap moves, the pieces still here age; the source hears of it (`arrived`). `{stayHere: true}` (it laid a group around her): the owed
+   * mission start runs now, nothing laid by a field, and the list stays closed. Anything else (the point before the break-up, a wait's end): the
+   * game saves and the list opens again with the SAME start kept. A trip that could not go is a refused pick.
+   * @param {string} id @param {() => void} start @param {boolean} fromBerth
+   */
+  _extraArrived(id, start, fromBerth) {
+    const trip = this._trip;
+    const leg = trip.lastLeg;
+    trip.lastLeg = null;
+    if (!leg) { this._tripCouldNotGo(start, fromBerth); return; }
+    gameState.shipDays += leg.days;
+    this._advanceStationGap(leg);
+    this._refs?.debrisField?.ageLivePieces?.();
+    let res = null;
+    const src = this._extra;
+    if (src && typeof src.arrived === 'function') {
+      try { res = src.arrived(id, leg); } catch (e) { console.error('[GameFlowManager] extra arrived:', e); }
+    }
+    if (res && res.stayHere) {
+      start();
+      this._runDeferredBoundary();
+      this.saveGame();
+      return;
+    }
+    this.saveGame();
+    this._openWhereNext(start, { said: true });
   }
 
   /**
@@ -4031,9 +4204,12 @@ export class GameFlowManager {
     if (id === CALL_ID) return this._callSatellite(choice, start);
     if (id === WAIT_ID) return this._pickWait(choice, start);           // route-1101 lane S2
     if (typeof id === 'string' && id.startsWith(PUSH_PREFIX)) return this._pickPush(id, choice, start, berth);
+    if (typeof id === 'string' && id.startsWith(EXTRA_PREFIX)) return this._pickExtra(id, choice, start, berth);       // plan route-1130 lane B
     if (id === STAY_ID) {
       if (atSat) return false;
-      if (owed && layable(reg.currentId()) <= 0) return false;  // nothing here to stay for (a high field's rows held back in training, DECISIONS §64 row 1, are not pieces to stay for)
+      // at the free place with a boss's rows the list offers this Stay only when nothing else can be picked (WhereNextRows): then it is the way out
+      const bossFree = typeof reg.isFree === 'function' && reg.isFree() && this._extraRows().length > 0;
+      if (owed && !bossFree && layable(reg.currentId()) <= 0) return false;  // nothing here to stay for (a high field's rows held back in training, DECISIONS §64 row 1, are not pieces to stay for)
       trip.leaveChoice();
       if (berth) { this._leaveBerth(berth); this._clearBerth(); }          // a called satellite: the field is hers again
       start();
@@ -4044,7 +4220,7 @@ export class GameFlowManager {
     const sat = typeof reg.satelliteById === 'function' ? reg.satelliteById(id) : null;
     const field = sat || reg.fieldById(id);
     if (!field) return false;
-    if (!owed) return false;
+    if (!owed && !(sat && this._satellitesOpen())) return false;           // a boss running (plan route-1130 lane B): the satellites stay open, fields keep the gate
     if (sat ? !!(berth && berth.id === sat.id) : (!atSat && field.id === reg.currentId())) return false;     // already there
     if (!sat && layable(field.id) <= 0) return false;
     this._syncTripDeps();
@@ -4087,6 +4263,7 @@ export class GameFlowManager {
     const began = trip.begin(() => this._pushArrived(row.debrisId, field, start, fromBerth), { field });
     if (began) {
       if (berth) this._leaveBerth(berth);
+      this._extraDeparted();
       return true;
     }
     trip.choose(choice, { again: true });
@@ -4515,7 +4692,7 @@ export class GameFlowManager {
       this.saveGame();
       this._openWhereNext(start, { said: !!f });
     }, { days: row.days, altKm: row.altKm, name: this._stationName() });
-    if (began) return true;
+    if (began) { this._extraDeparted(); return true; }
     trip.choose(choice, { again: true });
     return false;
   }

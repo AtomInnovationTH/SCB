@@ -35,7 +35,7 @@ import { loosePartsOf, partKindOf } from '../systems/NetKnockOff.js';
 import { referenceDragAreaM2 } from './MotherDragArea.js';
 import { isFlagEligible, pickCountryForId } from '../ui/FlagDecalSystem.js';
 import { bagSize } from './scoopRule.js';
-import { addDeltaVToOrbit } from './pieceDeltaV.js';
+import { addDeltaVToOrbit, stateToElementsAtan2 } from './pieceDeltaV.js';
 import { DragSailSet } from './DragSailMesh.js';
 import { degToRad, radToDeg, clamp01, clamp, smoothstep01 } from '../core/MathUtil.js';
 import { gameState } from '../core/GameState.js';
@@ -591,6 +591,9 @@ export class DebrisField {
 
     // GSL web shot hits apply a drag multiplier
     eventBus.on(Events.WEB_SHOT_HIT, (data) => this._onWebShotHit(data));
+
+    // The piece she has selected (`layPieceRelative` never takes it: the reticle would jump). Cleared with the selection or a reset.
+    this._wireSelectionEvents();
 
     // MISSION_START: update profile and allow re-spawn
     eventBus.on(Events.MISSION_START, (data) => {
@@ -4810,6 +4813,150 @@ export class DebrisField {
     const count = Math.max(1, options.count ?? cfg.FRAG_COUNT ?? 6);
     const orbit = Number.isFinite(options.altKm) ? { ...cfg.ORBIT, altKm: options.altKm } : cfg.ORBIT;
     return this._spawnThreatField(orbit, count, 'iss_threat', options.plane, { tcaHours: cfg.TCA_HOURS || 38 });
+  }
+
+  /**
+   * Follow the player's selection (route-1130 fix F6: `layPieceRelative` never takes the selected piece, the reticle would jump):
+   * TARGET_SELECTED sets `_selectedTargetId`, TARGET_CLEARED and GAME_RESET clear it. Called once by the constructor; returns the unsubscribe closure.
+   * @returns {() => void}
+   * @private
+   */
+  _wireSelectionEvents() {
+    /** @type {number|string|null} */
+    this._selectedTargetId = null;
+    const offs = [
+      eventBus.on(Events.TARGET_SELECTED, (data) => { this._selectedTargetId = data && data.id != null ? data.id : null; }),
+      eventBus.on(Events.TARGET_CLEARED, () => { this._selectedTargetId = null; }),
+      eventBus.on(Events.GAME_RESET, () => { this._selectedTargetId = null; }),
+    ];
+    return () => { for (const off of offs) off(); };
+  }
+
+  /**
+   * Lay one piece at an offset from her, in her own frame (plan route-1130 lane B; the Starlink cloud's groups, any place with or without a
+   * field). The piece takes an alive, ordinary body from the pool (the way `_spawnThreatField` does: not special-tagged, not mid-capture,
+   * not a bag, not already laid this way; one far from her first), gets her orbit plus the offset, and is tracked and discovered.
+   * It has NO `fieldId`, so `storeFieldPieces` never stores it and a mission start at the free place (which lays no rows) leaves it alone.
+   *
+   * Her frame: x radial out, y along track (her way), z cross track (her orbit's normal); metres and m/s. The speeds are RELATIVE in this
+   * rotating frame (the Clohessy-Wiltshire `x'`, `y'`, `z'`): zero means the piece holds its place against her ship; the inertial
+   * velocity adds the frame's turn (omega x offset), so a piece laid at (0, 60, 0) with zero speed stays 60 m ahead.
+   * @param {object} spec
+   * @param {number} spec.massKg @param {number} [spec.sizeM] @param {number} [spec.spinDegS] tumble rate (deg/s); @param {string} [spec.material]
+   * @param {number} [spec.drM=0] @param {number} [spec.dyM=0] @param {number} [spec.dzM=0] offset (m)
+   * @param {number} [spec.dvxMps=0] @param {number} [spec.dvyMps=0] @param {number} [spec.dvzMps=0] relative speed (m/s)
+   * @param {string} [spec.tag] a flag set true on the piece (e.g. `starlink_threat`)
+   * @returns {number|null} the piece's id; null without her orbit (no update yet), no free body, or a degenerate state
+   */
+  layPieceRelative(spec) {
+    const her = this._lastPlayerOrbit;
+    if (!spec || !her || !Number.isFinite(her.semiMajorAxis) || !(spec.massKg > 0)) return null;
+    const S = Constants.SCENE_SCALE;
+    const cart = orbitToSceneCartesian(her);
+    const px = cart.position.x / S, py = cart.position.y / S, pz = cart.position.z / S;     // km
+    const vx = cart.velocity.x, vy = cart.velocity.y, vz = cart.velocity.z;                  // km/s
+    const r = Math.hypot(px, py, pz);
+    // her frame: x = radial out, z = r x v (her orbit's normal), y = z x x (along track, her way); the scene frame is a proper rotation of ECI
+    const ex = [px / r, py / r, pz / r];
+    const hx = py * vz - pz * vy, hy = pz * vx - px * vz, hz = px * vy - py * vx;
+    const h = Math.hypot(hx, hy, hz);
+    if (!(r > 0) || !(h > 0)) return null;
+    const ez = [hx / h, hy / h, hz / h];
+    const ey = [ez[1] * ex[2] - ez[2] * ex[1], ez[2] * ex[0] - ez[0] * ex[2], ez[0] * ex[1] - ez[1] * ex[0]];
+    const dr = [spec.drM || 0, spec.dyM || 0, spec.dzM || 0];                                // m
+    const dv = [spec.dvxMps || 0, spec.dvyMps || 0, spec.dvzMps || 0];                       // m/s, relative in the turning frame
+    const comp = (k) => dr[0] * ex[k] + dr[1] * ey[k] + dr[2] * ez[k];                       // m, scene axes
+    const compV = (k) => dv[0] * ex[k] + dv[1] * ey[k] + dv[2] * ez[k];                      // m/s, scene axes
+    // the inertial speed adds omega x offset, omega = h / r^2 along her normal (km/s per m: the offset is in metres)
+    const w = h / (r * r);                                                                    // rad/s
+    const offM = [comp(0), comp(1), comp(2)];
+    const turn = [
+      w * (ez[1] * offM[2] - ez[2] * offM[1]),
+      w * (ez[2] * offM[0] - ez[0] * offM[2]),
+      w * (ez[0] * offM[1] - ez[1] * offM[0]),
+    ];                                                                                        // m/s
+    const posKm = { x: px + offM[0] / 1000, y: py + offM[1] / 1000, z: pz + offM[2] / 1000 };
+    const velKm = { x: vx + (compV(0) + turn[0]) / 1000, y: vy + (compV(1) + turn[1]) / 1000, z: vz + (compV(2) + turn[2]) / 1000 };
+    const el = stateToElementsAtan2(posKm, velKm);
+    if (!el || !(el.semiMajorAxis > 0) || !Number.isFinite(el.eccentricity) || el.eccentricity > 0.1) return null;
+
+    // a body: alive, ordinary, free; the farthest-band first so a coincidentally near piece is not disturbed
+    const aHer = her.semiMajorAxis;
+    let best = null;
+    let bestScore = -1;
+    for (const d of this.debrisList) {
+      if (!d.alive || d._heavySpare || d.isBag || d._inBag || d.fieldId != null) continue;
+      if (d.tutorialSpawn || d.welcomeSpawn || d.iss_threat || d.starlink_threat || d._laidRelative) continue;
+      if (d._capturedByArm || d._armPinned || d._captured || d._motherParked) continue;
+      // route-1130 fix F6: not a piece already paid for (caught again it pays nothing), not the selected target, not one a net or a daughter is heading for
+      if (d._credited || d.id === this._selectedTargetId) continue;
+      if (d._netted || d._committedNetArmId != null || netHoldsPiece(this._reseatNetSource, d)) continue;
+      if ((this._lockedDebrisIds && this._lockedDebrisIds.has(d.id)) || (this._reseatGuard && this._reseatGuard(d.id))) continue;
+      let score = 0;
+      if (d.type === 'fragment') score += 4;
+      if (spec.material && d.material === spec.material) score += 2;
+      if (Math.abs(d.orbit.semiMajorAxis - aHer) > 0.03) score += 1;
+      if (score > bestScore) { bestScore = score; best = d; if (score >= 7) break; }
+    }
+    if (!best) return null;
+
+    const o = best.orbit;
+    o.semiMajorAxis = el.semiMajorAxis * S;
+    o.eccentricity = el.eccentricity;
+    o.inclination = el.inclination;
+    o.raan = el.raan;
+    o.argPerigee = el.argPerigee;
+    o.trueAnomaly = el.trueAnomaly;
+    o.meanMotion = el.meanMotion;
+    best.mass = spec.massKg;
+    best.type = 'fragment';
+    if (Number.isFinite(spec.sizeM) && spec.sizeM > 0) DebrisField.setDebrisSize(best, spec.sizeM);
+    if (spec.material) best.material = spec.material;
+    if (Number.isFinite(spec.spinDegS)) {
+      best.tumbleRate = degToRad(spec.spinDegS);
+      best._initialTumbleRate = best.tumbleRate;
+    }
+    if (best.dragMultiplier) best.dragMultiplier = undefined;
+    if (best.owner) { delete best.owner; delete best.areaM2; }
+    // a flag decal sits on a body of 2 m and up: the piece is 0.4 m now, strip it as the field lay does (zero the instance, drop the lookup, clear the country)
+    const flagInfo = this._flagLookup && this._flagLookup.get(best.id);
+    if (flagInfo) {
+      const flagMesh = this.flagMeshes && this.flagMeshes[flagInfo.country];
+      if (flagMesh && this._tempMatrix) {
+        this._tempMatrix.makeScale(0, 0, 0);
+        flagMesh.setMatrixAt(flagInfo.instanceIndex, this._tempMatrix);
+        flagMesh.instanceMatrix.needsUpdate = true;
+      }
+      this._flagLookup.delete(best.id);
+    }
+    best.country = null;
+    best.salvage = this._generateSalvage(best.type, best.mass, best.material);
+    best.hasSalvage = best.salvage.xenon > 0 || best.salvage.indium > 0 || best.salvage.gaAs > 0 || best.salvage.battery > 0 ||
+      best.salvage.hydrazine > 0 || best.salvage.lithium > 0 || (best.salvage.metals && best.salvage.metals.length > 0);
+    best.metalMassKg = (best.salvage.metals || []).reduce((sum, m) => sum + m.amount, 0);
+    best.fieldId = null;
+    best.fieldRow = null;
+    if (typeof spec.tag === 'string' && spec.tag) best[spec.tag] = true;
+    best._laidRelative = true;
+    best.alive = true;
+    best.tracked = true;
+    best.discovered = true;
+    best.hazard = false;
+    eventBus.emit(Events.TARGET_DISCOVERED, { target: best });
+    return best.id;
+  }
+
+  /**
+   * Centre distance from her to piece `id`, metres (from the two orbits, so it needs no frame to have run).
+   * @param {number} id @returns {number|null} null for an unknown or dead piece, or without her orbit
+   */
+  pieceRangeM(id) {
+    const d = this.debrisMap.get(id);
+    const her = this._lastPlayerOrbit;
+    if (!d || !d.alive || !her) return null;
+    const a = orbitToSceneCartesian(her).position;
+    const b = orbitToSceneCartesian(d.orbit).position;
+    return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) / METRE_SCENE;
   }
 
   /**

@@ -21,7 +21,7 @@ export const Constants = {
   // Cache-busting stamp for ./data/ reads (js/core/dataUrl.js appends it as ?v=<DATA_VERSION>). Deliberately SEPARATE
   // from VERSION: a curated-content edit must invalidate cached JSON without moving the release number. Bump it on
   // every ./data/ content change; leave VERSION for actual releases.
-  DATA_VERSION: '1134',   // Reality 16 T (11-27): data/codex.json magnet, gripper and pad texts (§111) (was 1133: Sky 39 (11-27): data/sky.json dropped components (GCAT Type C: drop tanks, kick motors) at their dry mass (was 1132: V1.22 what's-new lines 2-3 in the owner's words, 2026-11-26 (was 1131: V1.22 release (whats-new.json changed), owner 2026-11-26 (was 1130: Sky 34 F (11-25): data/highlights.json famous lines shortened (was 1129: V1.21 release (whats-new.json changed), owner 2026-11-25 (was 1128: Sky 33 (11-25): data/sky.json `fam` field (family code) (was 1127: Reality 13 G4 (11-25): data/codex.json gas text (a bought gas tool takes a catch's gas, not instant) (was 1126: Sky 32 (11-25): data/sky.json `mil` field (GCAT payload Class D) (was 1125: Sky 28, data/highlights.json Famous 11 entries, `short`, `names`)))))
+  DATA_VERSION: '1135',   // Routes 13 lane A (11-30): data/codex.json starlink_contained / starlink_cascade texts (days, not minutes; DECISIONS §121) (was 1134: Reality 16 T (11-27): data/codex.json magnet, gripper and pad texts (§111) (was 1133: Sky 39 (11-27): data/sky.json dropped components (GCAT Type C: drop tanks, kick motors) at their dry mass (was 1132: V1.22 what's-new lines 2-3 in the owner's words, 2026-11-26 (was 1131: V1.22 release (whats-new.json changed), owner 2026-11-26 (was 1130: Sky 34 F (11-25): data/highlights.json famous lines shortened (was 1129: V1.21 release (whats-new.json changed), owner 2026-11-25 (was 1128: Sky 33 (11-25): data/sky.json `fam` field (family code) (was 1127: Reality 13 G4 (11-25): data/codex.json gas text (a bought gas tool takes a catch's gas, not instant) (was 1126: Sky 32 (11-25): data/sky.json `mil` field (GCAT payload Class D) (was 1125: Sky 28, data/highlights.json Famous 11 entries, `short`, `names`)))))
   // owner 2026-09-08: the T1 nose-collar card is the DOCKING COLLAR card (docking_berthing.hardwareNames). The DAUGHTER
   // STRUTS card (daughter cradle struts callout) was appended to that list later, no entries added: DECISIONS §13 r4.
 
@@ -5545,26 +5545,37 @@ export const Constants = {
     ta: { name: 'SRMSAT', short: 'SRMSAT', satcat: 37841, altKm: 853.5, incDeg: 19.97, massKg: 10, canDodge: null },
   },
 
-  // CH9 STARLINK FRAGMENTATION BOSS (MISSION_ARC §6)
-  // The "race-the-cascade" boss. On SHOP_DEPLOY into mission 9, burst-spawn FRAG_COUNT Starlink fragments and start a WINDOW_MIN
-  // game-time timer. The tension (a Kessler cascade) is narrative comms — the boss does NOT force a KesslerSystem game-over
-  // (decline/failure is never a hard punishment, §9). Outcomes (emergent from play):
-  //   • Contained: clear all frags before the window → +CONTAIN_BONUS_KG + credits + CONTAINED codex
-  //   • Partial:   clear ≥ PARTIAL_FRACTION by the window → reduced credit, no codex penalty
-  //   • Cascade:   clear < PARTIAL_FRACTION by the window → CASCADE codex, bonus lost
+  // CH9 STARLINK BREAK-UP BOSS (MISSION_ARC §6, rebuilt by plan route-1130-starlink, DECISIONS §121 rows 1-2 and 5).
+  // At the boundary into mission 9 Houston warns her, about LEAD_DAYS SHIP DAYS ahead, that a dead Starlink satellite at 550 km in
+  // her plane will break up. The 35 pieces (systems/StarlinkCloud.js) spread along the orbit and close into a ring after about
+  // 18 ship days (13-24); she flies from piece to piece, a leg is days of ship time and real gas, and Houston counts her catch when
+  // the ring closes. The clock is ship days only (time inside a group adds none). The boss does NOT force a KesslerSystem game-over
+  // (failure is never a hard punishment, §9). Outcomes, by pieces caught of FRAG_COUNT:
+  //   • Contained: ≥ WIN_COUNT → +CONTAIN_BONUS_KG + credits + CONTAINED codex
+  //   • Partial:   ≥ PART_COUNT → reduced credit, no codex
+  //   • Cascade:   fewer → CASCADE codex, no bonus
+  // WIN_COUNT / PART_COUNT are set by measuring (scripts/starlink-cloud-report.mjs: a player who waits at the point and flies well
+  // catches about half; win at about half, part-win at about a third).
   STARLINK_BOSS: {
     MISSION: 9,
-    FRAG_COUNT: 35,                   // fragments burst-spawned
-    WINDOW_MIN: 5,                    // game-time minutes to contain
-    IMMINENT_MIN: 1,                  // final-warning threshold (minutes remaining)
-    CONTAIN_BONUS_KG: 300,            // elevator mass on a full containment
-    CONTAIN_BONUS_CREDITS: 750,       // credits on a full containment
-    PARTIAL_CREDITS: 250,             // credits on a partial containment
-    PARTIAL_FRACTION: 0.6,            // ≥60% cleared by the window = partial (else cascade)
+    FRAG_COUNT: 35,                   // pieces in the cloud
+    LEAD_DAYS: 12,                    // ship days of warning (the least; C2 adds her own climb to 550 km + LEAD_EXTRA_DAYS if longer)
+    LEAD_EXTRA_DAYS: 2,
+    IMMINENT_DAYS: 3,                 // "about 3 days until the cloud closes" (ship days left)
+    KICK_MPS: 2.3,                    // per-axis break-up kick, Gaussian (Starlink 35956, Dec 2025)
+    COVER_M: 5000,                    // a piece swinging farther than this across the track costs the cross-track speed in a leg
+    GROUP: { RADIUS_M: 2000, DV_MPS: 0.5, AHEAD_M: 60 },   // C4: pieces within 2 km AND 0.5 m/s of the target arrive together; the target 60 m ahead
+    PIECE: { massKg: 5, sizeM: 0.4, spinMinDegS: 2, spinMaxDegS: 15, material: 'aluminum', tag: 'starlink_threat' },   // under the pad's 30°/s, gecko works
+    WIN_COUNT: 17,                    // floor(median 17.5 of the good player, 20 seeds; scripts/starlink-cloud-report.mjs, C8): about half of 35
+    PART_COUNT: 11,                   // round(2/3 x WIN_COUNT): about a third
+    WINDOW_MIN: 5,                    // NOT read by the boss any more: DebrisField.spawnStarlinkField (the old 5-minute field, kept for its pins) still reads it
+    CONTAIN_BONUS_KG: 300,            // elevator mass on a win
+    CONTAIN_BONUS_CREDITS: 750,       // credits on a win
+    PARTIAL_CREDITS: 250,             // credits on a part-win
     PERSISTENCE_KEY: 'spacecowboy_starlink_boss_v1',
     CODEX: { CONTAINED: 'starlink_contained', CASCADE: 'starlink_cascade' },
-    // Starlink shell height (550 km) the fragments are spawned at. Placed in HER plane (DECISIONS §60 row 5); incDeg/raanDeg are
-    // the real shell's plane (~53°), NOT used for placement (only a bare-field fallback).
+    // Starlink shell height (550 km) of the break-up point (`altKm`: the cloud's reference orbit, StarlinkCloud.js). The rest of this
+    // block (incDeg ... trackSpreadDeg) is read only by the old `DebrisField.spawnStarlinkField`, not by the boss.
     ORBIT: {
       altKm: 550,
       incDeg: 53,
@@ -6084,8 +6095,8 @@ export const Constants = {
         },
       ],
 
-      // ── Chapter 9 is the Starlink cascade boss (StarlinkCascadeBoss.js); this beat teaches dual-arm throughput for the
-      //    35-frag race with direct keys: D deploys, 1-4 select & switch/pilot daughters, Shift+R recalls the fleet.
+      // ── Chapter 9 is the Starlink break-up boss (StarlinkCascadeBoss.js); this beat teaches dual-arm throughput for the
+      //    35-piece cloud with direct keys: D deploys, 1-4 select & switch/pilot daughters, Shift+R recalls the fleet.
       //    Satisfied by any daughter deployment during the chapter. ──
       9: [
         {

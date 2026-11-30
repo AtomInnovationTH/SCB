@@ -337,6 +337,8 @@ export class TransferTrip {
     this.melted = 0;
     // Null/0 unless the trip flies to a field
     this._field = null;
+    this._readyPlan = null;         // a plan the caller priced itself (`begin(.., {plan})`): the gas check and the burn use it instead of `planTo`
+    this._readyLines = null;        // the words a ready plan's caller gave for its start and arrival (`begin(.., {line, arrivedLine})`)
     this._profile = null;           // TripProfile's answer, fixed at burn start
     this._playP = 0;                // P: real seconds the profile plays in
     this._playS = 0;                // real seconds of the profile played so far (stands still while the push is blocked)
@@ -464,17 +466,22 @@ export class TransferTrip {
    * starts the mission). A second call while a trip is pending or burning is ignored (the first one's `onArrive` asks the
    * scorer, which starts whichever mission is due).
    * @param {function} [onArrive]
-   * @param {{field?: object}} [opts] `field` (a FieldRegistry field) flies her there with FIELDS_BY_HEIGHT on and the `fields`
+   * @param {{field?: object, plan?: object, line?: string, arrivedLine?: string}} [opts] `field` (a FieldRegistry field) flies her there with FIELDS_BY_HEIGHT on and the `fields`
    *   dep set. False when the gas does not cover the whole profile (nothing begins, the words are said); without a field, or
-   *   with the flag off, the flat trip.
+   *   with the flag off, the flat trip. `plan` (`TripProfile.readyPlan`, `planTo`'s shape): the gas check and the burn use it
+   *   instead of asking `planTo` (the rows a boss adds to the list price their own legs); billing, `lastLeg`, the end sweep and
+   *   `arrive` are unchanged (a `field.id` of FREE_ID arrives at the free place). Without a `field` it is ignored. With a `plan`, `line`
+   *   and `arrivedLine` replace the start and arrival words (a leg along the orbit is no "climb"); the plan's own `dir` says up or down.
    * @returns {boolean} true = the trip was begun
    */
   begin(onArrive, opts) {
     if (this._phase !== 'idle') return false;
     let field = null;
+    let given = null;
     const want = opts && opts.field;
     if (want && this._d.fields && Constants.isFeatureEnabled('FIELDS_BY_HEIGHT')) {
-      const plan = this._d.fields.planTo(want, { cos: 1 });
+      given = opts.plan && opts.plan.profile ? opts.plan : null;
+      const plan = given || this._d.fields.planTo(want, { cos: 1 });
       if (!plan || !plan.enough) {
         this._say(tripNoGasLine(want), { _keep: true });
         return false;                // no start without the gas for the whole profile
@@ -482,6 +489,10 @@ export class TransferTrip {
       field = want;
     }
     this._field = field;
+    this._readyPlan = field ? given : null;
+    this._readyLines = this._readyPlan && opts
+      ? { start: typeof opts.line === 'string' && opts.line ? opts.line : null, arrived: typeof opts.arrivedLine === 'string' && opts.arrivedLine ? opts.arrivedLine : null }
+      : null;
     this._profile = null;
     this._poseAsked = false;
     this._onArrive = typeof onArrive === 'function' ? onArrive : null;
@@ -571,7 +582,8 @@ export class TransferTrip {
    * `playSeconds(days)` real seconds, as a called satellite does, then `lastLeg` carries the days (`{wait: true, altKm, days, gasKg: 0}`:
    * GameFlowManager adds them to the ship's clock and moves the node gap) and `onArrive` runs. `isActive()` is true meanwhile (no
    * mission starts, every credit guard holds). Only from idle (after `leaveChoice()`).
-   * @param {function} onArrive @param {{days: number, altKm?: number, name?: string}} opts the days to wait, her height (the leg's) and the station object's short name for the line
+   * @param {function} onArrive @param {{days: number, altKm?: number, name?: string, line?: string}} opts the days to wait, her height (the leg's), the station object's short name for the line, and
+   *   `line` (a boss's wait, plan route-1130 lane B: said instead of the station's "orbit to line up" line)
    * @returns {boolean} true = the wait began
    */
   beginWait(onArrive, opts) {
@@ -584,7 +596,7 @@ export class TransferTrip {
     this._lineupS = 0;
     this._onArrive = typeof onArrive === 'function' ? onArrive : null;
     this.lastLeg = null;
-    this._say(waitStartLine(days, opts && opts.name), { _keep: true });
+    this._say(opts && typeof opts.line === 'string' && opts.line ? opts.line : waitStartLine(days, opts && opts.name), { _keep: true });
     return true;
   }
 
@@ -692,14 +704,16 @@ export class TransferTrip {
     if (this._field) {
       this._askBurnPose();
       const fields = this._d.fields;
-      const dirWanted = this._field.altKm >= this._fromKm() ? 1 : -1;
+      // A ready plan carries its own direction (equal heights push prograde): her live height is a few metres off a same-height
+      // leg's height and would flip "up or down", and a nose that cannot turn would then refuse the trip.
+      const dirWanted = this._readyPlan ? (this._readyPlan.profile.dir < 0 ? -1 : 1) : (this._field.altKm >= this._fromKm() ? 1 : -1);
       const cos = turn ? 1 : this._aimCos(dirWanted);
       if (!(cos > 1e-9)) {                // she cannot turn and her nose is not along (or against) her motion: no push that way, she stays
-        this._say(tripNoPointLine(dirWanted, this._field), { _keep: true });
+        this._say(this._noPointLine(dirWanted), { _keep: true });
         this._stay();
         return;
       }
-      plan = fields && Constants.isFeatureEnabled('FIELDS_BY_HEIGHT') ? fields.planTo(this._field, { cos }) : null;
+      plan = this._readyPlan || (fields && Constants.isFeatureEnabled('FIELDS_BY_HEIGHT') ? fields.planTo(this._field, { cos }) : null);
       this._planCos = cos;
       if (!plan || !plan.enough) {
         this._say(tripNoGasLine(this._field), { _keep: true });
@@ -723,7 +737,9 @@ export class TransferTrip {
     this._beginIonStartup();
     if (plan) {
       this._beginProfile(plan);
-      this._ionLine = tripStartLine(plan.profile.dir, this._field, n);
+      this._ionLine = this._readyLines && this._readyLines.start
+        ? `${this._readyLines.start}${n > 0 ? ` The furnaces melt ${n} ${n === 1 ? 'catch' : 'catches'}.` : ''}`
+        : tripStartLine(plan.profile.dir, this._field, n);
     } else {
       this._ionLine = startLine(n);
     }
@@ -869,6 +885,16 @@ export class TransferTrip {
     this._workBegin();                           // the furnaces start on the ship's clock (the strip status waits for LIT)
   }
 
+  /**
+   * @private The words when she cannot point the ship for the push: a ready plan that brought its own words (a boss's leg along the
+   * orbit) names no height she is already at; any other trip says the destination's words as before.
+   * @param {number} dir +1 along her motion, -1 against it
+   */
+  _noPointLine(dir) {
+    if (this._readyLines && this._readyLines.start) return `Cannot point the ship ${dir < 0 ? 'against' : 'along'} its motion for this leg.`;
+    return tripNoPointLine(dir, this._field);
+  }
+
   /** @private No gas for it once planned with the real mass and attitude: she stays, the mission starts. */
   _stay() {
     const cb = this._onArrive;
@@ -985,6 +1011,8 @@ export class TransferTrip {
     const { day, days } = this.tripDay(f);
     ap.setTripStatus({
       dir: this._profile.dir, toKm: this._field.altKm, day, days,
+      // a ready plan that stays at its height (a leg along the orbit): the strip must not say "Climbing"
+      ...(this._readyPlan && Math.abs(this._profile.fromKm - this._field.altKm) < 1 ? { along: true } : {}),
       ...(paused ? { wait: this._waitsForPower() ? 'power' : 'nose' } : {}),
     });
   }
@@ -1020,7 +1048,7 @@ export class TransferTrip {
           if (!this._waitsForPower() && !this._slowTurn()) {
             this._pausedS += dt;
             if (this._pushS === 0 && this._pausedS >= Constants.TRIP.TURN_WAIT_MAX_S) {
-              this._say(tripNoPointLine(this._profile.dir, this._field), { _keep: true });
+              this._say(this._noPointLine(this._profile.dir), { _keep: true });
               this._stay();
               return;
             }
@@ -1376,7 +1404,8 @@ export class TransferTrip {
         else f.arrive(this._field.id);
         if (Number.isFinite(satOff) && satOff !== 0) this.lastLeg.satOffsetDeg = satOff;
       }
-      line = this._gasShort ? TRIP_LINES.ARRIVED_LAST_GAS : tripArrivedLine(this._field);
+      line = this._gasShort ? TRIP_LINES.ARRIVED_LAST_GAS
+        : (this._readyLines && this._readyLines.arrived) || tripArrivedLine(this._field);
     } else {
       // Gas not billed yet (a frame that ended it early) is billed now: exactly one trip's worth.
       const rest = Constants.TRIP.DV_MPS - this._billedDv;
@@ -1398,6 +1427,8 @@ export class TransferTrip {
     this._workEnd(false);         // an abort, a trip that stays, a reset: no more is melted (a no-op after `_end`)
     this._phase = 'idle';
     this._field = null;
+    this._readyPlan = null;
+    this._readyLines = null;
     this._profile = null;
     this._dep = null;
     this._callSat = null;

@@ -25,7 +25,7 @@ import { SunLight } from './scene/SunLight.js';
 
 import { PlayerSatellite } from './entities/PlayerSatellite.js';
 import { DebrisField } from './entities/DebrisField.js';
-import { FieldRegistry } from './systems/FieldRegistry.js';
+import { FieldRegistry, FREE_ID } from './systems/FieldRegistry.js';
 import { regimeFromStartOrbit } from './entities/CatalogConverter.js';
 import { computeStartOrbit } from './systems/startOrbitMath.js';
 import { ActiveSatellites } from './entities/ActiveSatellite.js';
@@ -205,7 +205,7 @@ import perfReportOverlay, { captureBootInfo } from './ui/PerfReportOverlay.js';
 import { isAvifSupported } from './scene/Earth.js';
 import { profileFlags } from './core/ProfileFlags.js';
 import { devShotGate } from './core/DevShotGate.js';
-import { isDevHost, devSearch, devStartMission, installDevStart } from './core/DevHost.js';
+import { isDevHost, devSearch, devStartMission, devStartBoss, installDevStart } from './core/DevHost.js';
 import { PlayRecorder } from './systems/PlayRecorder.js';
 import { wirePlayNotes } from './systems/PlayNotes.js';
 import { stageHoldScenario, holdStatus, netBlockFor } from './dev/holdScenario.js';
@@ -1915,10 +1915,24 @@ async function init() {
   gameFlowManager.setIssBoss(issConjunctionBoss);    // the "where next" list's wait row shows while the boss is still to come
 
   // CH9 Starlink fragmentation boss (race-the-cascade).
+  // Plan route-1130-starlink (DECISIONS §121 rows 1-2, 5): the boss runs on SHIP DAYS and adds its own rows to the "where next" list.
+  //  - getShipDays: the clock (without it the break-up and the judgement start late);
+  //  - climbDays: her trip days to the satellite's height from where she is, read once at the warning (the lead is at least that + 2 days);
+  //  - seed: `?seed=N` on a dev host (the same cloud again), else rolled at the warning;
+  //  - openWhereNext: the list opens by itself when every piece of the group she is at is caught, let go or far.
+  const _cloudSeedQ = new URLSearchParams(devSearch(window.location)).get('seed');
   starlinkCascadeBoss = new StarlinkCascadeBoss({
     eventBus, scoringSystem, debrisField, shopScreen, persistenceManager, depotStopPending,
+    openWhereNext: () => gameFlowManager.openWhereNextNow(),
+    getShipDays: () => gameState.shipDays,
+    climbDays: () => {
+      const plan = fieldRegistry && fieldRegistry.planTo({ id: FREE_ID, altKm: Constants.STARLINK_BOSS.ORBIT.altKm }, { cos: 1 });
+      return plan && plan.profile && Number.isFinite(plan.profile.days) ? plan.profile.days : null;
+    },
+    seed: /^\d{1,10}$/.test(_cloudSeedQ || '') ? Number(_cloudSeedQ) : null,
   });
   starlinkCascadeBoss.init();
+  gameFlowManager.setExtraRowsSource(starlinkCascadeBoss.rowsSource());   // the dead satellite's rows, the pieces' rows, the wait row
 
   // GameFlowManager gets reduced refs: the other 13 (screens, reticles, hud, comms, subsystemEvents, debrisWireframe,
   // kessler, trawl, targetSelector ...) are decoupled via EventBus (GAME_STATE_CHANGE, VIEW_CONFIG_CHANGE, ...).
@@ -3642,6 +3656,11 @@ async function init() {
     if (devMission) {
       installDevStart({ eventBus, Events, gameState, scoringSystem, onboardingDirector, mission: devMission, debrisPerMission: Constants.MISSIONS.DEBRIS_PER_MISSION, orbitalView: GameStates.ORBITAL_VIEW });
       console.info(`[Dev] new games start at training mission ${devMission} via ?mission=${devMission}`);
+    } else if (devStartBoss(window.location)) {
+      // ?boss=starlink: a new game starts at the boundary into mission 9, so Houston's Starlink warning comes with the start kit (plan route-1130-starlink W2).
+      const bossMission = Constants.STARLINK_BOSS.MISSION;
+      installDevStart({ eventBus, Events, gameState, scoringSystem, onboardingDirector, mission: bossMission, debrisPerMission: Constants.MISSIONS.DEBRIS_PER_MISSION, orbitalView: GameStates.ORBITAL_VIEW });
+      console.info(`[Dev] new games start at mission ${bossMission} (the Starlink break-up) via ?boss=starlink`);
     }
   }
   gameFlowManager.setupEventHandlers();
@@ -6801,7 +6820,7 @@ function gameLoop(timestamp) {
     }
   }
   // THE HELD WORLD IS HELD. While a workbench drawer is open the world clock is 0 (calmCap → 0, the rail reads
-  // HOLD). The ONE gate: a system that can change the player's fate (ISS TCA, Starlink window, MMOD damage rolls /
+  // HOLD). The ONE gate: a system that can change the player's fate (ISS TCA, the Starlink boss's armed onset and group poll, MMOD damage rolls /
   // SAFE_MODE, the collision-consequence scan) does not tick while the world clock is stopped. Inactive
   // TimeAuthority pins rate 1 → dtWorld > 0; the ~0.6 s ramp to 0 on the open edge still ticks (rate > 0), by design.
   const _worldHeld = !(dtWorld > 0);
@@ -7160,9 +7179,9 @@ function gameLoop(timestamp) {
     // MissionCoach beat timers: a narrative beat's reading dwell on the wall clock (dt); an interactive beat's nag waits
     // on game events, so it runs on game time (dt × SimClock k).
     try { if (missionCoach) missionCoach.update(dt, _simGameDt); } catch (e) { console.error('[GameLoop] missionCoach:', e); }
-    // ISS conjunction boss TCA countdown and Starlink cascade boss containment window (game-time). Held world:
-    // the countdowns (and an armed onset) wait for the world clock — a boss cannot start or run out while you
-    // shop or read. Game time: dt × SimClock k (one call; the conjunction alert is a SimClock gate anyway).
+    // ISS conjunction boss TCA countdown and the Starlink boss's armed onset and group poll (game-time; its own clock is SHIP DAYS,
+    // `gameState.shipDays`, followed each frame). Held world: the countdown (and an armed onset) wait for the world clock — a boss
+    // cannot start while you shop or read. Game time: dt × SimClock k (one call; the conjunction alert is a SimClock gate anyway).
     if (!_worldHeld) {
       try { if (issConjunctionBoss) issConjunctionBoss.update(_simGameDt); } catch (e) { console.error('[GameLoop] issConjunctionBoss:', e); }
       try { if (starlinkCascadeBoss) starlinkCascadeBoss.update(_simGameDt); } catch (e) { console.error('[GameLoop] starlinkCascadeBoss:', e); }

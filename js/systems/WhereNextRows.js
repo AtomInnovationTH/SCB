@@ -73,6 +73,16 @@ export const SATELLITE_ROW_KIND = 'satellite';
 export const PUSH_KIND = 'push';
 export const PUSH_PREFIX = 'push:';
 
+/**
+ * Plan route-1130 lane B: rows a boss adds to the list (GameFlowManager.setExtraRowsSource). Their ids start with `x:` and their kind is
+ * `boss`; `buildWhereNextRows(reg, {extra})` puts them first.
+ */
+export const EXTRA_PREFIX = 'x:';
+export const EXTRA_KIND = 'boss';
+
+/** The list opened mid-mission by itself (`GameFlowManager.openWhereNextNow`): nothing more to catch here. */
+export const MID_OPEN_LINE = `Nothing more to catch here. Pick where next on the ${FLOOR_NAME} map.`;
+
 /** Route-1101 lane S2: the wait row (she waits here for the station's orbit to line up, then flies to the station field). */
 export const WAIT_ID = 'wait';
 export const WAIT_KIND = 'wait';
@@ -112,7 +122,7 @@ export function pctText(gasKg, aboardKg) {
 
 /**
  * @typedef {object} WhereNextRow
- * @property {'field'|'stay'|'satellite'|'call'|'push'|'wait'} kind   'wait': route-1101 lane S2, wait here for the station to line up
+ * @property {'field'|'stay'|'satellite'|'call'|'push'|'wait'|'boss'} kind   'wait': route-1101 lane S2, wait here for the station to line up; 'boss': a row a boss adds (plan route-1130 lane B; id `x:...`)
  * @property {number} altKm       the field's height (Stay and the call: her own field's; the satellite's)
  * @property {'ok'|'cleared'|'short'|'cannot'|'stay'|'mission'|'poor'|'here'|'held'} state   'mission': a mission is going on, trips wait
  *   for its end; 'held': only pieces the training rule holds back until Mission 1 are owed there (DECISIONS §64 row 1; `held` counts them); 'poor': the call, short of credits; 'here': a push row with no trip (she is at or below the piece's 25-year height)
@@ -135,6 +145,10 @@ export function pctText(gasKg, aboardKg) {
  * field row ends " \u00b7 Wanted".
  * `station` (route-1101 lane S2) `{pending, gapDeg, incDeg}`: while `pending` (the ISS boss still to come), a wait row (kind `wait`, id
  * WAIT_ID) and the station field's note (`stationWait`). None berthed, or with a mission going on.
+ * `extra` (plan route-1130 lane B): the rows a boss adds (`{id: 'x:..', text, shortText?, gasKg?, days?, selectable, ...}`; GameFlowManager reads
+ * them from its extra-rows source). They come first, kind `boss`. While there are any at the free place, the generic Stay row is left out
+ * unless no other row but the call is selectable (she is never left with only the paid call). `satellitesOpen`: the resupply satellite rows are
+ * selectable with no mission start owed (a boss is running: she restocks when she has to); fields keep the gate.
  * @returns {{rows: WhereNextRow[], focusId: (string|null), selectable: string[], line: (string|null), job: ({text: string, fieldId: string, done: boolean, missed: boolean}|null), nearestSatId: (string|null)}}
  *   `nearestSatId` (DECISIONS §67 row 5): the id of the nearest resupply satellite (`RouteCost.nearestSatellite` from where she is measured from); null while berthed at one
  */
@@ -153,9 +167,15 @@ export function buildWhereNextRows(reg, opts = {}) {
     .sort((a, b) => Math.abs(a.altKm - fromKm) - Math.abs(b.altKm - fromKm) || a.altKm - b.altKm);
   /** @type {WhereNextRow[]} */
   const rows = [];
+  const herKm = typeof reg.altitudeKm === 'function' && Number.isFinite(reg.altitudeKm()) ? reg.altitudeKm() : fromKm;
+  // the rows a boss adds come first (plan route-1130 lane B); kind and defaults are set here, the numbers are the source's
+  const bossRows = opts && Array.isArray(opts.extra) ? opts.extra.filter((r) => r && typeof r.id === 'string' && r.id.startsWith(EXTRA_PREFIX)) : [];
+  for (const r of bossRows) {
+    rows.push({ pieces: 0, altKm: herKm, state: r.selectable ? 'ok' : 'short', ...r, kind: EXTRA_KIND, selectable: !!r.selectable });
+  }
+  const satOpen = !!(opts && opts.satellitesOpen === true);
   // the held big pieces marked "push" come first; the ones marked "satellite" add their words to the satellite rows
   const held = opts && Array.isArray(opts.bigPieces) ? opts.bigPieces.filter((e) => e && e.debris) : [];
-  const herKm = typeof reg.altitudeKm === 'function' && Number.isFinite(reg.altitudeKm()) ? reg.altitudeKm() : fromKm;
   for (const e of held) if (e.fate === 'push') { const r = pushRow(reg, e.debris, owed, turn, herKm); if (r) rows.push(r); }
   const handPieces = held.filter((e) => e.fate === 'satellite').map((e) => e.debris);
   const handOver = handOverWords(handPieces);
@@ -170,7 +190,7 @@ export function buildWhereNextRows(reg, opts = {}) {
     const sats = reg.satellites().filter((s) => !berth || s.id !== berth.id)
       .sort((a, b) => Math.abs(a.altKm - fromKm) - Math.abs(b.altKm - fromKm) || a.altKm - b.altKm);
     for (let i = 0; i < sats.length; i++) {
-      const row = satelliteRow(reg, sats[i], owed, turn);
+      const row = satelliteRow(reg, sats[i], owed || satOpen, turn);
       if (handOver && row.state === 'ok') { row.text += ` ${DOT} ${handOver}`; row.shortText += ` ${DOT} ${handOverShort}`; }
       // route-1107-d2 D-B5: a kept part that goes home by reentry capsule and no capsule aboard: the satellite sells one, and it goes home from there (what it nets)
       if (capsuleNet != null && row.state === 'ok' && capsuleCanDrop(sats[i].altKm, opts.capsule.partKg)) {
@@ -247,7 +267,12 @@ export function buildWhereNextRows(reg, opts = {}) {
   }
   // Stay: she goes on where she is. With a mission going on it is the only way on (a cleared field included: background pieces remain),
   // so it is always there then; flown to the satellite there is none.
-  if (!atSat && (hereN > 0 || !owed)) {
+  // Plan route-1130 lane B: at the free place with a boss's rows on the list, the boss's own stay is the only one, unless nothing else
+  // (not counting the paid call) can be picked: then this Stay is the way out, so she is never left with only the call.
+  const freeHere = !berth && typeof reg.isFree === 'function' && reg.isFree();
+  const otherPick = rows.some((r) => r.selectable && r.kind !== 'stay' && r.kind !== CALL_KIND);
+  const bossStay = bossRows.length > 0 && freeHere;
+  if (!atSat && (bossStay ? !otherPick : (hereN > 0 || !owed))) {
     rows.push({
       id: STAY_ID, kind: 'stay', altKm: here.altKm, pieces: hereN, state: 'stay', selectable: true,
       text: hereN > 0 ? `Stay here ${DOT} ${piecesText(hereN)}${hereHeld > 0 ? ` ${DOT} ${heldBackNote(hereHeld)}` : ''}`
@@ -261,9 +286,11 @@ export function buildWhereNextRows(reg, opts = {}) {
   const noNets = Number.isFinite(opts && opts.motherNets) && opts.motherNets <= 0;     // mission 1 used all four (row 10)
   const flyable = next && selectable.includes(next.id);
   const pushSel = rows.find((r) => r.kind === PUSH_KIND && r.selectable);  // a piece marked for the push comes first
+  const bossSel = rows.find((r) => r.kind === EXTRA_KIND && r.selectable);
   let focusId = null;
   if (pushSel) focusId = pushSel.id;
   else if (satRow && noNets && !berth) focusId = satRow.id;  // berthed: never pre-select the OTHER satellite (she is at the shop already)
+  else if (bossSel) focusId = bossSel.id;                    // a boss's row is what the moment is about (the first selectable)
   else if (flyable) focusId = next.id;
   else if (callSel) focusId = callSel.id;
   else if (selectable.includes(STAY_ID)) focusId = STAY_ID;
@@ -320,38 +347,47 @@ const moreFields = (n) => `${n} more ${n === 1 ? 'field' : 'fields'}`;
  */
 export function whereNextView(model, focusId = null) {
   const all = model && Array.isArray(model.rows) ? model.rows : [];
-  const reach = all.filter((r) => r.kind !== 'stay' && r.selectable);
+  // a boss's rows (plan route-1130 lane B) are what the moment is about: every one she can pick is drawn, first; the usual five share what is left (at least two)
+  const bossReach = all.filter((r) => r.kind === EXTRA_KIND && r.selectable);
+  const reach = all.filter((r) => r.kind !== 'stay' && r.kind !== EXTRA_KIND && r.selectable);
+  // the call, the wait and the nearest resupply satellite are always drawn while she can pick them, and the best pick keeps its slot (route-1130 fix F7:
+  // with three or more boss rows the usual list used to shrink to two slots and the forced rows overwrote each other): the limit holds them all
+  const forcedCount = [reach.some((r) => r.kind === CALL_KIND), reach.some((r) => r.kind === WAIT_KIND),
+    !!(model && model.nearestSatId && reach.some((r) => r.id === model.nearestSatId && r.kind === SATELLITE_ROW_KIND))].filter(Boolean).length;
+  const bestHeld = reach.some((r) => r.id === model.focusId) ? 1 : 0;
+  const limit = Math.max(2, TOP_N - bossReach.length, forcedCount + bestHeld);
   const best = reach.find((r) => r.id === model.focusId) || null;
+  const bestBoss = bossReach.find((r) => r.id === model.focusId) || null;
   const gas = (r) => (r.kind === CALL_KIND ? Infinity : (Number.isFinite(r.gasKg) ? r.gasKg : 0));
   const days = (r) => (Number.isFinite(r.days) ? r.days : Infinity);
   const rest = reach.map((r, i) => ({ r, i })).filter((x) => x.r !== best)
     .sort((a, b) => (gas(a.r) - gas(b.r) || days(a.r) - days(b.r) || a.i - b.i) || 0)
     .map((x) => x.r);
-  const top = (best ? [best, ...rest] : rest).slice(0, TOP_N);
+  const top = (best ? [best, ...rest] : rest).slice(0, limit);
   // the call costs credits, not gas, so it sorts last; it has no chip on the height scale, so when she can pick it it is always
   // drawn: it takes the last of the five when the five are full
   const callRow = reach.find((r) => r.kind === CALL_KIND);
-  if (callRow && !top.includes(callRow)) { if (top.length >= TOP_N) top[TOP_N - 1] = callRow; else top.push(callRow); }
+  if (callRow && !top.includes(callRow)) { if (top.length >= limit) top[limit - 1] = callRow; else top.push(callRow); }
   // the wait row (route-1101 lane S2) has no chip on the height scale either: always drawn, as the call (it takes the place before
   // the call's when both must be forced in)
   const waitRow = reach.find((r) => r.kind === WAIT_KIND);
   if (waitRow && !top.includes(waitRow)) {
-    if (top.length < TOP_N) top.push(waitRow);
-    else top[callRow && top[TOP_N - 1] === callRow ? TOP_N - 2 : TOP_N - 1] = waitRow;
+    if (top.length < limit) top.push(waitRow);
+    else top[callRow && top[limit - 1] === callRow ? limit - 2 : limit - 1] = waitRow;
   }
   // DECISIONS §67 row 5: the nearest resupply satellite is always among the five while she can pick it (buying stays one tap away). Forced
   // after the wait block (that block overwrites the last slot unless the call is there): it takes the last slot a forced wait or call row does
   // not hold, and never the best pick's. Not selectable (short, a mission going on): nothing is forced. A model without `nearestSatId` draws as before.
   const nearRow = model && model.nearestSatId ? reach.find((r) => r.id === model.nearestSatId && r.kind === SATELLITE_ROW_KIND) : null;
   if (nearRow && !top.includes(nearRow)) {
-    if (top.length < TOP_N) top.push(nearRow);
+    if (top.length < limit) top.push(nearRow);
     else {
-      let at = TOP_N - 1;
+      let at = limit - 1;
       while (at > 0 && (top[at] === callRow || top[at] === waitRow)) at--;
       top[at] = nearRow;
     }
   }
-  const drawn = top.slice();
+  const drawn = [...bossReach, ...top];
   // an open job's field is always on the list (the Wanted line tells her to go there): one extra row after the five when it is not among them
   const job = model && model.job;
   const jobRow = job && job.fieldId && !job.done && !job.missed ? reach.find((r) => r.kind === 'field' && r.id === job.fieldId) : null;
@@ -361,14 +397,25 @@ export function whereNextView(model, focusId = null) {
   const stay = all.find((r) => r.kind === 'stay');
   if (stay) drawn.push(stay);
   const outLines = model && model.line ? [] : outOfReachLines(all);
-  return { rows: drawn, topIds: top.map((r) => r.id), bestId: best ? best.id : null, outLines };
+  return { rows: drawn, topIds: [...bossReach, ...top].map((r) => r.id), bestId: best ? best.id : (bestBoss ? bestBoss.id : null), outLines };
 }
 
-/** @private "3 more fields and 1 resupply satellite" for the rows in these states, by kind; '' when none. */
+/**
+ * @private "3 more fields and 1 resupply satellite" for the rows in these states, by kind; '' when none. A boss's rows she cannot pick (route-1130
+ * fix round, F3) are counted too, in the words the row supplies (`noun`, `nounPlural`: "2 Starlink pieces"); a boss row with no noun is not counted.
+ */
 function countWords(all, states) {
   const n = (kind) => all.filter((r) => r.kind === kind && states.includes(r.state)).length;
   const f = n('field'); const s = n(SATELLITE_ROW_KIND); const p = n(PUSH_KIND);
   const parts = [];
+  const bossNouns = new Map();
+  for (const r of all) {
+    if (r.kind !== EXTRA_KIND || r.selectable || !states.includes(r.state) || typeof r.noun !== 'string' || !r.noun) continue;
+    const e = bossNouns.get(r.noun) || { n: 0, plural: typeof r.nounPlural === 'string' && r.nounPlural ? r.nounPlural : `${r.noun}s` };
+    e.n += Number.isFinite(r.outCount) && r.outCount > 0 ? r.outCount : 1;   // one drawn row may stand for several (`outCount`)
+    bossNouns.set(r.noun, e);
+  }
+  for (const [noun, e] of bossNouns) parts.push(`${e.n} ${e.n === 1 ? noun : e.plural}`);
   if (f) parts.push(moreFields(f));
   if (s) parts.push(`${s} resupply ${s === 1 ? 'satellite' : 'satellites'}`);
   if (p) parts.push(`${p} ${p === 1 ? 'push-down' : 'push-downs'}`);

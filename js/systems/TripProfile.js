@@ -256,6 +256,49 @@ export function tripProfile(p) {
 }
 
 /**
+ * A plan whose numbers the caller already knows (plan route-1130 lane B: the rows a boss adds to the "where next" list price their
+ * own legs; the trip then flies and bills exactly what the row showed). It has `FieldRegistry.planTo`'s shape, so `TransferTrip.begin(onArrive,
+ * {field, plan})` takes it instead of asking `planTo`. The profile's height and mass run in a straight line over its days (two samples;
+ * `profileAt` interpolates), `gasKg` and `days` are the given ones, `playS` is `playSeconds(days)`.
+ * @param {object} p
+ * @param {number} p.fromKm @param {number} p.toKm heights (km above the surface) she leaves and reaches
+ * @param {number} p.days the leg's days on the ship's clock (> 0 unless the heights are equal)
+ * @param {number} p.gasKg the gas the leg bills (kg, >= 0)
+ * @param {number} p.massKg her mass at departure (kg)
+ * @param {number} p.ispS the Isp the gas is billed with (s; the caller's, already divided by the gas multiplier)
+ * @param {number} [p.gasAboardKg=0] the gas in the tank now (kg): `enough` = this >= gasKg
+ * @param {number} [p.areaM2] her drag area (m2; default the reference area)
+ * @returns {{field: null, fromKm: number, profile: object, ispS: number, areaM2: number, gasAboardKg: number, enough: boolean, playS: number}|null}
+ *   null when a number is not usable
+ */
+export function readyPlan(p) {
+  const fromKm = Number(p && p.fromKm);
+  const toKm = Number(p && p.toKm);
+  const days = Number(p && p.days);
+  const gasKg = Number(p && p.gasKg);
+  const m0 = Number(p && p.massKg);
+  const ispS = Number(p && p.ispS);
+  const gasAboardKg = p && p.gasAboardKg !== undefined ? Number(p.gasAboardKg) : 0;
+  const areaM2 = p && p.areaM2 !== undefined ? Number(p.areaM2) : referenceDragAreaM2();
+  if (![fromKm, toKm, days, gasKg, m0, ispS, gasAboardKg, areaM2].every(Number.isFinite)
+      || !(fromKm > 0) || !(toKm > 0) || !(days >= 0) || !(gasKg >= 0) || !(m0 > gasKg) || !(ispS > 0)) return null;
+  const RE = Constants.EARTH_RADIUS_KM;
+  const tEndS = days * SECONDS_PER_DAY;
+  const m1 = m0 - gasKg;
+  // Equal heights (a leg along the same orbit) push prograde: dir 0 would read as "no push the way she goes" (TransferTrip._aimCos).
+  // Heights within 1 km count as equal: her live height drifts a few metres from the orbit she flies along.
+  const dir = toKm < fromKm - 1 ? -1 : 1;
+  const samples = tEndS > 0
+    ? [{ t: 0, a: RE + fromKm, m: m0 }, { t: tEndS, a: RE + toKm, m: m1 }]
+    : [{ t: 0, a: RE + toKm, m: m0 }];
+  const profile = {
+    ok: true, reason: null, dir, fromKm, toKm, days, tEndS, m0, m1, gasKg,
+    dvMps: ispS * Constants.G0 * Math.log(m0 / m1), samples,
+  };
+  return { field: null, fromKm, profile, ispS, areaM2, gasAboardKg, enough: gasAboardKg >= gasKg - 1e-9, playS: playSeconds(days) };
+}
+
+/**
  * Where the profile has her at `fraction` of its length in time (0..1): t, semi-major axis a (km), altitude (km), mass m.
  * Linear between samples; fractions outside 0..1 clamp. A profile with no samples answers its departure numbers.
  * @param {{samples: Array<{t: number, a: number, m: number}>, tEndS: number, fromKm: number, m0: number}} profile

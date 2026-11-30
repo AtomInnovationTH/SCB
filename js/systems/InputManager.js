@@ -1820,6 +1820,20 @@ export class InputManager {
   }
 
   /**
+   * The index the next press of T / Tab takes in the freshly built `nearbyTargets`: the one after the selected target's place in THIS list,
+   * or entry 0 when nothing is selected or the selected piece is not in it (route-1130 fix F8: the list is rebuilt on every press, so a
+   * kept index skipped the piece 60 m away after a Starlink leg and selected one 950 km off).
+   * @returns {number}
+   * @private
+   */
+  _nextTargetIndex() {
+    const sel = this._deps && this._deps.targetSelector && typeof this._deps.targetSelector.getActiveTarget === 'function'
+      ? this._deps.targetSelector.getActiveTarget() : null;
+    const at = sel ? this.nearbyTargets.findIndex((t) => t.id === sel.id) : -1;
+    return (at + 1) % this.nearbyTargets.length;
+  }
+
+  /**
    * Cycle the active debris target (TPI-sorted), shared by the `Tab` alias and the `T` verb; same list as the HUD.
    * @private
    */
@@ -1833,7 +1847,7 @@ export class InputManager {
       const canDetect = d.sensorSystem && d.sensorSystem.canDetectUntracked;
       this.nearbyTargets = this.nearbyTargets.filter(t => t.tracked !== false || canDetect);
       if (this.nearbyTargets.length > 0) {
-        this.targetIndex = (this.targetIndex + 1) % this.nearbyTargets.length;
+        this.targetIndex = this._nextTargetIndex();
         const t = this.nearbyTargets[this.targetIndex];
         const debris = d.debrisField.getDebrisById(t.id);
         if (debris) {
@@ -2609,7 +2623,7 @@ export class InputManager {
       const canDetect = d.sensorSystem && d.sensorSystem.canDetectUntracked;
       this.nearbyTargets = this.nearbyTargets.filter(t => t.tracked !== false || canDetect);
       if (this.nearbyTargets.length > 0) {
-        this.targetIndex = (this.targetIndex + 1) % this.nearbyTargets.length;
+        this.targetIndex = this._nextTargetIndex();
         const t = this.nearbyTargets[this.targetIndex];
         const debris = d.debrisField.getDebrisById(t.id);
         if (debris) {
