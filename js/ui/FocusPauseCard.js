@@ -57,6 +57,15 @@ const TITLE_STYLE = {
 
 const HINT_STYLE = { fontSize: '1rem', letterSpacing: '0.15em', color: 'var(--hud-text, #ffe1a8)' };
 
+/** "Report a problem" (Telemetry 6, DECISIONS §120 rows 1-4): the HUD caution colours like RateMission's button; >= 44 px. */
+const REPORT_BTN_ID = 'report-problem-btn';
+const REPORT_BTN_CSS = 'margin-top:1.6rem;min-width:44px;min-height:44px;padding:0 22px;box-sizing:border-box;cursor:pointer;pointer-events:auto;'
+  + 'font-family:var(--font-mono);font-size:13px;letter-spacing:1px;color:var(--hud-label,#fff);'
+  + 'background:rgb(var(--hud-ink-rgb,0 0 0) / 0.85);border:1px solid rgb(var(--hud-caution-rgb,255 200 80) / 0.7);border-radius:6px;'
+  + 'box-shadow:0 0 12px rgb(var(--hud-caution-rgb,255 200 80) / 0.3);touch-action:manipulation;';
+/** Pointer events the button keeps from the game (its click must still run). */
+const REPORT_BTN_STOP = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup'];
+
 export class FocusPauseCard {
   /**
    * @param {object} o
@@ -69,12 +78,17 @@ export class FocusPauseCard {
    * @param {Window} [o.window]
    * @param {() => number} [o.now] ms clock
    * @param {() => boolean} [o.yieldTo] another input-owning card is open (default: an element in YIELD_TO_IDS exists)
+   * @param {() => void} [o.onReport] the "Report a problem" button's tap (absent: no button)
+   * @param {() => boolean} [o.isReporting] the report card is open: this card lets every tap and key through untouched
    */
-  constructor({ isRunning, isPaused, resume, unpause = () => {}, touch = () => false, document: doc, window: win, now, yieldTo } = {}) {
+  constructor({ isRunning, isPaused, resume, unpause = () => {}, touch = () => false, document: doc, window: win, now, yieldTo, onReport, isReporting } = {}) {
     this._isRunning = isRunning;
     this._isPaused = isPaused;
     this._resume = resume;
     this._unpause = unpause;
+    this._onReport = typeof onReport === 'function' ? onReport : null;
+    this._isReporting = typeof isReporting === 'function' ? isReporting : () => false;
+    this._btn = null;
     this._keyPause = false;
     this._touch = touch;
     this._doc = doc || (typeof document !== 'undefined' ? document : null);
@@ -160,6 +174,7 @@ export class FocusPauseCard {
     Object.assign(hint.style, HINT_STYLE);
     card.appendChild(title);
     card.appendChild(hint);
+    if (this._onReport) card.appendChild(this._makeReportButton());
     el.appendChild(card);
     (d.body || d.documentElement).appendChild(el);
     this._el = el;
@@ -167,12 +182,43 @@ export class FocusPauseCard {
     return el;
   }
 
+  /** The "Report a problem" button: its taps never resume (see `_input`); its click opens the report. */
+  _makeReportButton() {
+    const b = this._doc.createElement('button');
+    b.id = REPORT_BTN_ID;
+    b.setAttribute('type', 'button');
+    b.setAttribute('tabindex', '-1');
+    b.textContent = 'Report a problem';
+    b.style.cssText = REPORT_BTN_CSS;
+    // No focus steal (a later Space/Enter would press it again); the game's own listeners never see its taps.
+    b.addEventListener('mousedown', (e) => { if (e && typeof e.preventDefault === 'function') e.preventDefault(); });
+    for (const t of REPORT_BTN_STOP) b.addEventListener(t, (e) => { if (e && typeof e.stopPropagation === 'function') e.stopPropagation(); });
+    b.addEventListener('click', (e) => {
+      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (this._state === STATE.HIDDEN || this._isReporting()) return;
+      try { this._onReport(); } catch (_e) { /* the report never breaks the pause card */ }
+    });
+    this._btn = b;
+    return b;
+  }
+
+  /** The event's target is the report button (or inside it). */
+  _onReportButton(e) {
+    const b = this._btn;
+    const t = e && e.target;
+    if (!b || !t) return false;
+    return t === b || (typeof b.contains === 'function' && b.contains(t));
+  }
+
   _event(e) {
+    if (this._isReporting()) return;   // the report card has every tap and key; nothing here swallows or resumes
     if (this._state === STATE.HIDDEN) this._swallowTail(e);
     else if (RESUME_EVENTS.includes(e.type)) this._input(e);
   }
 
   _input(e) {
+    if (e.type !== 'keydown' && this._onReportButton(e)) return;   // a tap on "Report a problem": no resume, no swallow
+
     if (e.type === 'keydown' && MODIFIER_KEYS.has(e.key)) return;   // Cmd-Tab back: a bare modifier can't steer
     if (e.type === 'keydown' && e.repeat) {   // a held P (it paused on its first keydown) must not lift the card it made
       this._swallow(e);

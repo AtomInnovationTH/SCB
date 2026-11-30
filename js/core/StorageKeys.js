@@ -69,6 +69,10 @@ export const StorageKeys = {
   SHOW_MODE: 'sc_show_mode_v1',
   /** The Comms pane's remembered size step (CommsPanel.js still names the literal). PLAYER-owned, like TOUCH_MAP. */
   COMMS_STEP: 'spacecowboy_comms_pane_step_v2',
+  /** ReportOutbox: reports and play notes saved plain until a site confirms them, plus the per-day send counts (JSON). DEVICE-owned: a New player reset keeps it (Telemetry 6, DECISIONS §120). */
+  REPORT_OUTBOX: 'sc_report_outbox_v1',
+  /** ReportOutbox: this device's random report id (9 random bytes, base64url; no name, no account). DEVICE-owned. */
+  REPORT_PLAYER: 'sc_report_player_v1',
   /** sessionStorage, not localStorage: set by a New player reset just before the page reloads, so the next boot wipes the
    *  per-player keys once more (a late writer can put one back before the reload) and removes it (IdleReset.js). */
   RESET_PENDING: 'sc_reset_pending',

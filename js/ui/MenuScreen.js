@@ -402,6 +402,21 @@ export class MenuScreen {
         }
         /* With the dev tick box below it (44 px tall + an 8 px gap). */
         #menu-content:has(#menu-pose-toggle) #menu-show-btn { bottom: calc(70px + env(safe-area-inset-bottom, 0px)); }
+        /* "Share play notes" (DECISIONS §123 row 3): the same look as the demo button, one row above it (44 px + an 8 px gap), so it
+         * sits with the other start-screen switches and covers nothing. ON by default; lit green while on. */
+        #menu-notes-btn {
+          position: absolute; right: calc(18px + env(safe-area-inset-right, 0px)); bottom: calc(70px + env(safe-area-inset-bottom, 0px)); z-index: 4;
+          min-height: 44px; box-sizing: border-box; padding: 0 14px; cursor: pointer; font: inherit; font-size: 0.8rem;
+          letter-spacing: 0.02em; white-space: nowrap;
+          background: rgba(4,12,30,0.5); color: rgba(212,238,255,0.5);
+          border: 1px solid rgba(212,238,255,0.2); border-radius: 6px;
+          backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+        }
+        #menu-notes-btn[aria-pressed="true"] {
+          color: #00ff88; background: rgba(0,255,136,0.14); border-color: rgba(0,255,136,0.7);
+          box-shadow: 0 0 12px rgba(0,255,136,0.28);
+        }
+        #menu-content:has(#menu-pose-toggle) #menu-notes-btn { bottom: calc(122px + env(safe-area-inset-bottom, 0px)); }
         /* Dev tick box (dev hosts only; built by _wirePoseToggle, absent on the public site): bottom-right corner, "Old menu
          * pose" switches the hero between the new menu and the old one for side-by-side comparison. Same dim look as the demo
          * button; 44 px tall (touch target). The left panel and the hero's tips are on the other side; nothing else lives here. */
@@ -472,6 +487,7 @@ export class MenuScreen {
         #menu-content.menu-departing #menu-lang,
         #menu-content.menu-departing #menu-pose-toggle,
         #menu-content.menu-departing #menu-show-btn,
+        #menu-content.menu-departing #menu-notes-btn,
         #menu-content.menu-departing #menu-tip {
           opacity: 0;
           transform: translateX(-24px);
@@ -484,6 +500,7 @@ export class MenuScreen {
         #menu-content.menu-departing #menu-lang   { transition-delay: 0.15s; }
         #menu-content.menu-departing #menu-pose-toggle { transition-delay: 0.15s; }
         #menu-content.menu-departing #menu-show-btn { transition-delay: 0.15s; }
+        #menu-content.menu-departing #menu-notes-btn { transition-delay: 0.15s; }
         #menu-content.menu-departing #menu-tip    { transition-delay: 0.12s; }
         @media (prefers-reduced-motion: reduce) {
           #menu-content.menu-departing #menu-left,
@@ -491,6 +508,7 @@ export class MenuScreen {
           #menu-content.menu-departing #menu-lang,
           #menu-content.menu-departing #menu-pose-toggle,
           #menu-content.menu-departing #menu-show-btn,
+          #menu-content.menu-departing #menu-notes-btn,
           #menu-content.menu-departing #menu-tip {
             transition: opacity 0.2s ease;
             transform: none;
@@ -538,6 +556,7 @@ export class MenuScreen {
           <ul id="menu-lang-menu" role="listbox" aria-label="Language"></ul>
         </div>
         <button id="menu-show-btn" type="button" aria-pressed="false" title="For a shared iPad: restarts when left idle, ends after training mission 1">Demo mode: off</button>
+        <button id="menu-notes-btn" type="button" aria-pressed="true" title="Short play notes with no name or e-mail in them, sent in the background, so we can see where players get stuck">Share play notes: on</button>
 
         <!-- ══ HEADER (full-width, centered) ══ -->
         <div id="menu-header">
@@ -799,6 +818,9 @@ export class MenuScreen {
 
     // Demo mode toggle + mark (owner 2026-10-28).
     this._wireShowMode();
+
+    // "Share play notes" switch (DECISIONS §123 row 3).
+    this._wirePlayNotesSwitch();
 
     // Dev-only "Old menu pose" tick box, bottom-right (owner 2026-10-29); not built on the public site.
     this._wirePoseToggle();
@@ -1116,6 +1138,30 @@ export class MenuScreen {
       paint();
     });
     if (typeof sm.onChange === 'function') sm.onChange(paint);
+    paint();
+  }
+
+  /**
+   * @private "Share play notes: on / off" (DECISIONS §123 row 3): one button beside the demo-mode one, lit while on, ON by
+   * default. A tap flips `settingsManager.playNotes` (remembered); PlayNotes reads it each time a note would be made, so off
+   * means nothing is made. `sm` is injectable for tests (default: the page's settingsManager).
+   * @param {object} [sm] SettingsManager-like { getPlayNotes(), setPlayNotes(on) }
+   */
+  _wirePlayNotesSwitch(sm = settingsManager) {
+    const btn = this.element && this.element.querySelector('#menu-notes-btn');
+    if (!btn) return;
+    const paint = () => {
+      const on = sm.getPlayNotes();
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.textContent = on ? 'Share play notes: on' : 'Share play notes: off';
+    };
+    btn.addEventListener('click', (e) => {
+      this._closeLangMenu();
+      audioSystem.playClick?.();
+      if (e && e.currentTarget && typeof e.currentTarget.blur === 'function') e.currentTarget.blur();   // a later Enter starts the mission
+      sm.setPlayNotes(!sm.getPlayNotes());
+      paint();
+    });
     paint();
   }
 

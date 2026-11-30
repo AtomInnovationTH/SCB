@@ -97,6 +97,8 @@ export const TAB_PULSE_MS = 900;
  *  the window leaves; later it disarms (no accidental exit on touch, no save added). */
 export const MAIN_MENU_ARM_MS = 3000;
 export const MAIN_MENU_LABEL = 'MAIN MENU';
+/** Telemetry 6 (§123 row 1): the drawer's report button, shown above MAIN MENU. */
+export const REPORT_LABEL = 'REPORT A PROBLEM';
 export const MAIN_MENU_ARMED_LABEL = 'TAP AGAIN TO LEAVE';
 /** The second tap while the game cannot go to the menu (a catch in progress): no leave, this label for this long. */
 export const MAIN_MENU_REFUSED_LABEL = 'Finish the catch first';
@@ -155,6 +157,8 @@ export class WorkbenchPane {
    *   open({ firstVisit }), close, focusPart, refresh, affordableCount
    * @param {function} [deps.onMainMenu] - () => void: the MAIN MENU button, on its SECOND tap within MAIN_MENU_ARM_MS
    *   (main.js wires it to the PAUSE_MENU event; the shell keeps no bus import).
+   * @param {function} [deps.onReport] - () => void: the REPORT A PROBLEM button above MAIN MENU (Telemetry 6; main.js pauses
+   *   the game, then opens the report). Absent = no button.
    * @param {function} [deps.canLeave] - () => boolean: the game can go to the menu now (main.js reads the GameState
    *   transition table). Asked on the SECOND tap; false = no `onMainMenu`, the button says MAIN_MENU_REFUSED_LABEL for
    *   MAIN_MENU_REFUSED_MS (else the flow manager aborts the trip and the berth before it finds the move refused).
@@ -173,6 +177,8 @@ export class WorkbenchPane {
     this._refit = deps.refit || null;
     this._onOpenChange = deps.onOpenChange || null;
     this._onMainMenu = deps.onMainMenu || null;
+    this._onReport = typeof deps.onReport === 'function' ? deps.onReport : null;
+    this._reportBtn = null;       // REPORT A PROBLEM, just above MAIN MENU (floor 1 only; built only with an `onReport` dep)
     this._canLeave = typeof deps.canLeave === 'function' ? deps.canLeave : null;
     this._menuRefusedTimer = null;
     this._menuBtn = null;         // the MAIN MENU button, last child of the body (floor 1 only)
@@ -489,6 +495,7 @@ export class WorkbenchPane {
     this._tab = null;
     this._tabCount = null;
     this._menuBtn = null;
+    this._reportBtn = null;
     this._built = false;
     this._lastTabText = null;
     this._tabPhaseWritten = null;
@@ -544,6 +551,7 @@ export class WorkbenchPane {
     const tab = this._tab;
     if (tab) tab.style.bottom = `${this._tabBottomCss()}px`;
     if (this._menuBtn) this._menuBtn.style.display = f1 ? 'block' : 'none';
+    if (this._reportBtn) this._reportBtn.style.display = f1 ? 'block' : 'none';
     if (!f1) this._disarmMainMenu();
   }
 
@@ -652,6 +660,29 @@ export class WorkbenchPane {
     body.appendChild(head);
     body.appendChild(refitSlot);
     body.appendChild(tail);
+
+    // REPORT A PROBLEM (Telemetry 6, DECISIONS §123 row 1: "the button sits in the side drawer above MAIN MENU"): only when
+    // main.js gives an `onReport`; the same style and the same floor-1 visibility as MAIN MENU; one tap calls it.
+    if (this._onReport) {
+      const reportBtn = doc.createElement('button');
+      reportBtn.id = 'workbench-report-btn';
+      reportBtn.className = 'workbench-report';
+      reportBtn.textContent = REPORT_LABEL;
+      reportBtn.setAttribute('aria-label', 'Report a problem');
+      reportBtn.style.cssText = [
+        'display:' + (f1 ? 'block' : 'none'), 'width:100%', 'margin:18px 0 0',
+        'background:none', 'border:1px solid rgba(255,255,255,0.2)', 'color:#888',
+        'font-size:16px', 'letter-spacing:0.15em', 'text-transform:uppercase',
+        'cursor:pointer', 'padding:4px 12px', 'border-radius:3px',
+        'font-family: var(--font-mono)', 'min-height:44px', 'box-sizing:border-box', 'pointer-events:auto',
+      ].join(';');
+      reportBtn.addEventListener('click', (ev) => {
+        if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        try { this._onReport(); } catch (_e) { /* dep */ }
+      });
+      body.appendChild(reportBtn);
+      this._reportBtn = reportBtn;
+    }
 
     // MAIN MENU, the last child of the floor-1 drawer body (a touch screen has no pause screen). The close button's
     // chrome at full width; the first tap arms it, a second within MAIN_MENU_ARM_MS leaves.

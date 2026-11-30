@@ -164,6 +164,13 @@ export const HOTKEY_GROUPS = [
         a: 'Yes. Credits are game money, and nothing in the game costs real money.' },
       { id: 'faq_beta', q: 'Is it finished?',
         a: 'Not yet. Space Cowboy is an early test version (a beta), and it is not open to the public yet.' },
+      // Telemetry 6 (DECISIONS §120 row 6, §123 row 3): who made it, and how to report a problem. faq_report is the one
+      // answer over two sentences: it also explains the play notes and their switch (§123 row 3), so test-HelpFaq.js
+      // holds it to the 20-word limit per sentence only.
+      { id: 'faq_team', q: 'Who made the game?',
+        a: 'A small independent team.' },
+      { id: 'faq_report', q: 'How do I report a problem?',
+        a: 'Press P, tap Report a problem, then tap the spot and press Send. On iPad, it is in the side drawer. The game also sends short play notes with no name in them, so we can see where players get stuck. You can turn them off on the start screen.' },
       { id: 'faq_save', q: 'Does the game save?',
         a: 'Yes, in your browser on this device. Credits, upgrades and mission progress stay until you start a new game.' },
       { id: 'faq_devices', q: 'What can I play on?',

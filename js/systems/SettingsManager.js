@@ -20,8 +20,8 @@ const GUIDANCE_VALUES = ['auto', 'GUIDED', 'POINTERS', 'MINIMAL'];
 
 class SettingsManager {
   constructor() {
-    /** @type {{ language: string, guidance: string, autolock: boolean, constellations: boolean }} */
-    this._settings = { language: DEFAULT_LANGUAGE, guidance: 'auto', autolock: true, constellations: false };
+    /** @type {{ language: string, guidance: string, autolock: boolean, constellations: boolean, playNotes: boolean }} */
+    this._settings = { language: DEFAULT_LANGUAGE, guidance: 'auto', autolock: true, constellations: false, playNotes: true };
     this._load();
   }
 
@@ -47,6 +47,9 @@ class SettingsManager {
         if (typeof parsed.constellations === 'boolean') {
           this._settings.constellations = parsed.constellations;
         }
+        // DECISIONS §123 row 3: "Share play notes" is ON by default; only a real boolean is accepted, anything else
+        // (missing, a string, a number) keeps ON. Reload a stored `false` and notes stay off.
+        this._settings.playNotes = typeof parsed.playNotes === 'boolean' ? parsed.playNotes : true;
       }
     } catch (_) { /* corrupt / blocked storage — keep defaults */ }
   }
@@ -126,6 +129,23 @@ class SettingsManager {
     const v = !!on;
     if (v === this._settings.constellations) return false;
     this._settings.constellations = v;
+    this._save();
+    return true;
+  }
+
+  /**
+   * @returns {boolean} whether short play notes may be sent in the background (the start screen's "Share play notes" switch,
+   *  DECISIONS §123 row 3). ON unless the player turned it off.
+   */
+  getPlayNotes() {
+    return this._settings.playNotes !== false;
+  }
+
+  /** Persists. Emits NO event (PlayNotes reads it when a note is made). @returns {boolean} changed */
+  setPlayNotes(on) {
+    const v = !!on;
+    if (v === this.getPlayNotes()) return false;
+    this._settings.playNotes = v;
     this._save();
     return true;
   }

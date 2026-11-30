@@ -50,7 +50,8 @@ export const CLEAR_KEYS = Object.freeze([
 
 /**
  * Keys a reset never removes. SETTINGS is kept but its `language` goes back to the default. SHOW_MODE is the device's
- * switch; the what's-new pair stays so the next player gets no update card; the black-screen ring is diagnostics.
+ * switch; the what's-new pair stays so the next player gets no update card; the black-screen ring is diagnostics; the report
+ * outbox and report id are the device's (an unsent report still goes out; no name in either).
  * RESET_PENDING and AUTO_UPDATE are sessionStorage (the update loop guard must survive).
  */
 export const KEEP_KEYS = Object.freeze([
@@ -59,6 +60,8 @@ export const KEEP_KEYS = Object.freeze([
   StorageKeys.WHATS_NEW_SEEN,
   StorageKeys.BLACK_HEAL,
   StorageKeys.SHOW_MODE,
+  StorageKeys.REPORT_OUTBOX,
+  StorageKeys.REPORT_PLAYER,
   StorageKeys.RESET_PENDING,
   StorageKeys.AUTO_UPDATE,
 ]);

@@ -122,6 +122,8 @@ import { showMode } from './systems/ShowMode.js';   // shared-iPad show mode (th
 import { isHeldByAutoPlay, resetForNewPlayer, idleOverrideS, shouldFreezeMenu, menuFreezeS, MENU_FREEZE_S } from './systems/IdleReset.js';
 import { wireStillPlaying, wireIdleTimers } from './ui/StillPlayingCard.js';
 import { wireRateMission } from './ui/RateMission.js';
+import { wireReportProblem } from './ui/ReportProblem.js';
+import { createReportOutbox } from './core/ReportOutbox.js';
 import { shouldEndDemo, wireDemoEnd } from './systems/DemoEnd.js';   // demo mode: the game ends after mission 1, on the engines (owner 2026-10-29)
 import { DemoEndCard } from './ui/DemoEndCard.js';
 import { WheelRouter } from './systems/WheelRouter.js';
@@ -205,6 +207,7 @@ import { profileFlags } from './core/ProfileFlags.js';
 import { devShotGate } from './core/DevShotGate.js';
 import { isDevHost, devSearch, devStartMission, installDevStart } from './core/DevHost.js';
 import { PlayRecorder } from './systems/PlayRecorder.js';
+import { wirePlayNotes } from './systems/PlayNotes.js';
 import { stageHoldScenario, holdStatus, netBlockFor } from './dev/holdScenario.js';
 import { installBlackFrameProbe } from './core/BlackFrameProbe.js';
 import { installBlackPatchHeal } from './core/BlackPatchHeal.js';
@@ -336,7 +339,11 @@ let _lastLoopTs = -1;
 let _windowBlurred = false;
 // Pause card on focus loss and on a key pause (P / Esc): the freeze stays; the first click/tap/key resumes (restore code in
 // the focus handler). A key-pause lift also unpauses through InputManager.togglePause (the one body; it emits PAUSE_RESUME).
+// "Report a problem" button on the card (Telemetry 6): `_reportProblem` is built later, where the play log starts.
+let _reportProblem = null;
 const focusPauseCard = new FocusPauseCard({
+  onReport: () => _reportProblem && _reportProblem.open(),
+  isReporting: () => !!(_reportProblem && _reportProblem.isOpen()),
   isRunning: () => gameState.isGameplay(),
   isPaused: () => !!(gameFlowManager && gameFlowManager.paused),
   touch: () => TouchControls.detect(),
@@ -2677,6 +2684,12 @@ async function init() {
       onOpenChange: () => _syncWorkbenchPanes(),
       // The floor-1 drawer's MAIN MENU button (second tap) -> the live pause-menu handler
       onMainMenu: () => eventBus.emit(Events.PAUSE_MENU),
+      // REPORT A PROBLEM above it (Telemetry 6, D-R5): pause first (the report always sits over a paused game with the pause card)
+      onReport: () => {
+        if (!(gameFlowManager && gameFlowManager.paused) && inputManager) inputManager.togglePause();
+        focusPauseCard.onKeyPause();
+        if (_reportProblem) _reportProblem.open();
+      },
       // Only while the state machine allows MENU (INTERACTION does not: the flow manager would abort the trip and the berth, then refuse)
       canLeave: () => gameState.canTransitionTo(GameStates.MENU),
     });
@@ -6309,8 +6322,20 @@ async function init() {
         targetM: _rangeToTarget,
         daughtersOut: () => armManager.arms.filter((a) => !_selfHome.test(String(a.state))).length,
         floor: () => ((ladderController && ladderController.isActive()) ? ladderController.currentFloor() : null),
+        // Newest native-frame rate from the quality tier's history (filled in normal play, not only under the perf overlay:
+        // gameplay frames after the warmup, one per native frame; empty after a tier change or a screen change -> null).
+        fps: () => (_fpsHistory.length ? Math.round(_fpsHistory[_fpsHistory.length - 1]) : null),
       },
     });
+    // Short play notes, sent quietly in the background (telemetry 6, DECISIONS §120/§123). Before the recorder starts: it builds
+    // each note on a microtask, after the log has the event that ended the span. Both the notes and "Report a problem" hand
+    // their content to the ONE outbox (js/core/ReportOutbox.js): saved first, sealed, sent to the Nostr servers and ntfy.sh.
+    // A failure here must not skip the recorder's start below (storage defaults inside the outbox, wrapped).
+    let _reportOutbox = null;
+    try { _reportOutbox = createReportOutbox({ win: window, isDevHost, getInput: () => (_glassBoot ? 'touch' : 'mouse'), demo: () => showMode.isOn() }); }
+    catch (e) { console.warn('[main] report outbox setup failed:', e); }
+    const _reportSubmit = (c) => (_reportOutbox ? _reportOutbox.submit(c) : Promise.resolve('off'));
+    wirePlayNotes({ win: window, doc: document, bus: eventBus, recorder: _playRecorder, submit: _reportSubmit, enabled: () => settingsManager.getPlayNotes() });
     _playRecorder.start();
     // What the comms panel really draws (the raw COMMS_MESSAGE also carries held or dropped lines). The original runs first;
     // its behaviour and return value are unchanged.
@@ -6326,6 +6351,54 @@ async function init() {
     if (hotkeyOverlay && typeof hotkeyOverlay.setPlayLog === 'function') hotkeyOverlay.setPlayLog(_playRecorder);   // the help page's button (works on the live site)
     // The "Rate mission" button at a mission's end (dev hosts only: this Mac, or the iPad over --lan; null on the public site).
     wireRateMission({ doc: document, win: window, gameState, recorder: _playRecorder, getInput: () => (_glassBoot ? 'touch' : 'mouse') });
+    // "Report a problem" (Telemetry 6, DECISIONS §120/§123): the pause card's button and the side drawer's button both open it.
+    // Built on every host (the public site too; nothing leaves the page until the outbox, `submit`, is wired). The picture is
+    // the 3D view only (the panels' text comes with the play log): `sceneManager.render()` then, in the SAME task, the WebGL
+    // canvas is drawn onto a 2D canvas (valid with preserveDrawingBuffer off, SceneManager.js:88-98), at most 800 px wide over
+    // black (as LibraryPane's photo). The paused loop does not render (gameLoop), so this render is the one frame; if the
+    // picture is still blank a second render flushes the composer (as `window.__netRender`).
+    let _reportShotRenders = 0;   // how many renders the last picture needed (1, or 2 when the first read blank)
+    const captureShot = () => {
+      try {
+        const cv = sceneManager && sceneManager.renderer && sceneManager.renderer.domElement;
+        if (!cv || !(cv.width > 0) || !(cv.height > 0)) return null;
+        const grab = () => {
+          const w = Math.min(800, cv.width);
+          const h = Math.max(1, Math.round(cv.height * w / cv.width));
+          const c2 = document.createElement('canvas');
+          c2.width = w; c2.height = h;
+          const ctx = c2.getContext('2d');
+          if (!ctx) return null;
+          ctx.fillStyle = '#000';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(cv, 0, 0, cv.width, cv.height, 0, 0, w, h);
+          return { c2, ctx, w, h };
+        };
+        const lit = (g) => {   // any pixel above near-black on a coarse grid
+          const px = g.ctx.getImageData(0, 0, g.w, g.h).data;
+          for (let i = 0; i < px.length; i += 4 * 37) if (px[i] > 12 || px[i + 1] > 12 || px[i + 2] > 12) return true;
+          return false;
+        };
+        sceneManager.render();
+        _reportShotRenders = 1;
+        let g = grab();
+        if (g && !lit(g)) { sceneManager.render(); _reportShotRenders = 2; g = grab(); }
+        if (!g) return null;
+        const url = g.c2.toDataURL('image/jpeg', 0.7);
+        const i = typeof url === 'string' ? url.indexOf(',') : -1;
+        if (i < 0 || url.length < 64) return null;
+        return { w: g.w, h: g.h, mime: 'image/jpeg', b64: url.slice(i + 1) };
+      } catch (_e) { return null; }
+    };
+    _reportProblem = wireReportProblem({
+      doc: document, win: window, recorder: _playRecorder, captureShot, submit: _reportSubmit,
+      getMission: () => scoringSystem.getMissionNumber(),
+      getFloor: () => ((ladderController && ladderController.isActive()) ? ladderController.currentFloor() : null),
+    });
+    if (isDevHost()) window.__reportProblem = {
+      open: () => _reportProblem.open(), isOpen: () => _reportProblem.isOpen(), lastContent: () => _reportProblem.lastContent,
+      shotRenders: () => _reportShotRenders,
+    };
     // `refs`: the game objects the scripted driver (scripts/play/drive-training.mjs) reads; the same set the old per-session drivers
     // reached through a route that appended a hook to this file. Dev host only.
     if (isDevHost()) window.__playLog = {

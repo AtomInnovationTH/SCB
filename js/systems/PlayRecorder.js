@@ -21,7 +21,7 @@
  *   key     { key, code, up? }              keydown (up:true = keyup); text typed into a field is logged as key '(field)'
  *   tap     { pointer, target }             pointerdown: pointer type and the id of the nearest element that has one
  *   pieces  { mission, rows:[{id,name,massKg,sizeM,distM,spinDegS,driftMps}] }  the field laid out for a mission
- *   snap    { mission, beat, catches, nets, gasKg, argonKg, battery, heatC, target, targetM, daughtersOut, floor }  every 1 s
+ *   snap    { mission, beat, catches, nets, gasKg, argonKg, battery, heatC, target, targetM, daughtersOut, floor, fps }  every 1 s
  *   error   { msg }                         window 'error' / 'unhandledrejection'
  *   note    { text }
  * File shape: { meta, entries }.  meta: { format, game, startedAt, fieldSeed, viewport, input, mission, ... counts }.
@@ -53,6 +53,9 @@ export const PLAYLOG_EVENTS = [
   'ONBOARDING_STARTED', 'ONBOARDING_MASTERED', 'HINT_SATISFIED',
   'DUAL_FIRE', 'CONTROL_MODE_CHANGE', 'PAIR_LESSON_SKIP', 'STATION_KEEP_ENTERED', 'TARGET_DISCOVERED', 'CODEX_OPENED',
   'OPENING_DANCE_HANDOVER',
+  // Play notes (telemetry 6, DECISIONS §120 row 4): what is rewarding, what discourages, how the tech library and the pause card are used.
+  'CODEX_VIEWED', 'UPGRADE_PURCHASED', 'CONTRACT_COMPLETE', 'SKILL_DISCOVERED', 'COLLISION_WARNING', 'COLLISION_GAME_OVER',
+  'FUEL_DEPLETED', 'GAMEOVER_RETRY', 'PAUSE_MENU', 'PAUSE_RESUME',
 ];
 
 /** Channels the director emits as plain strings (not in `Events`): training 1's beats. Logged as event ONBOARDING_BEAT_ENTER. */
