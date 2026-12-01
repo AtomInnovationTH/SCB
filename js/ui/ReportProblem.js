@@ -33,9 +33,13 @@ export const PAUSE_CARD_ID = 'focus-pause-card';
 /** Wall seconds of the play log that travel with a report. */
 export const RECENT_S = 120;
 export const UNDER_MAX = 5;
-export const CLOSE_MS = 1500;
-/** Longest the card waits for `submit` before saying "Saved" (the outbox keeps sending). */
-export const SUBMIT_WAIT_MS = 4000;
+export const CLOSE_MS = 1200;
+/**
+ * How long the card waits for `submit` before it says what it knows: 0 ms. `submit` checks the daily cap and the switch and saves the report at once
+ * (ReportOutbox.submit); only the relay's answer takes time, and the outbox keeps sending by itself. A 0 ms timer runs after every answer given at once,
+ * so the card confirms instantly (owner 12-01, Sky 50, §124 row 2: "2 seconds is too long. Instant with confirmation, would be better.").
+ */
+export const SUBMIT_WAIT_MS = 0;
 
 const RING_PX = 44;
 const POINTER_EVENTS = ['pointerdown', 'pointerup', 'pointermove', 'touchstart', 'touchmove', 'touchend', 'wheel', 'mousedown', 'mouseup', 'click'];
@@ -45,7 +49,7 @@ const KEY_EVENTS = ['keydown', 'keypress'];
 /** Elements the `under` list never names. */
 const OWN_IDS = new Set([LAYER_ID, CARD_ID, RING_ID, PAUSE_CARD_ID]);
 
-const BTN_CSS = `min-width:84px;min-height:${TARGET_MIN_PX}px;padding:0 18px;cursor:pointer;font-family:inherit;font-size:13px;letter-spacing:1px;`
+const BTN_CSS = `min-width:84px;min-height:${TARGET_MIN_PX}px;padding:0 18px;cursor:pointer;font-family:inherit;font-size:13px;letter-spacing:1px;white-space:nowrap;`
   + 'color:var(--hud-label,#fff);background:rgb(var(--hud-caution-rgb,255 200 80) / 0.25);'
   + 'border:1px solid rgb(var(--hud-caution-rgb,255 200 80) / 0.7);border-radius:6px;touch-action:manipulation;';
 
@@ -322,7 +326,8 @@ export class ReportProblem {
   }
 
   /**
-   * Send: build the content, hand it to `submit`, say what came back, close 1.5 s later. Never throws.
+   * Send: build the content, hand it to `submit`, confirm at once on the Send button and the status line, close 1.2 s later. Never throws.
+   * A report still on its way (saved, the relay not yet answered) reads "Sent, thanks" while the browser is online, "Saved, ..." when it is offline.
    * @returns {Promise<string>} 'sent' | 'local' | 'queued' | 'failed' | 'off'
    */
   async send() {
@@ -335,8 +340,8 @@ export class ReportProblem {
     try {
       const content = this.buildContent();
       this.lastContent = content;
-      // `submit` saves the report before it starts sending, so a slow relay must not hold the card: after SUBMIT_WAIT_MS
-      // the card says "Saved" (queued) and the outbox goes on sending by itself.
+      // `submit` saves the report before it starts sending, so the relay must not hold the card: after SUBMIT_WAIT_MS (0) the card
+      // confirms and the outbox goes on sending by itself.
       let waitTimer = null;
       try {
         result = String(await Promise.race([
@@ -348,8 +353,11 @@ export class ReportProblem {
       }
     } catch (_e) { result = 'failed'; }
     if (this._mark !== mark) return result;   // closed while the send was in flight
-    this._say(result === 'sent' || result === 'local' ? 'Sent, thanks'
-      : result === 'queued' ? "Saved, it will send when you're online" : "Couldn't send");
+    const nav = this._win && this._win.navigator;
+    const offline = !!nav && nav.onLine === false;
+    const sent = result === 'sent' || result === 'local' || (result === 'queued' && !offline);
+    this._say(sent ? 'Sent, thanks' : result === 'queued' ? "Saved, it will send when you're online" : "Couldn't send");
+    if (this._sendEl && (sent || result === 'queued')) this._sendEl.textContent = sent ? '\u2713 Sent' : '\u2713 Saved';   // the confirmation where the tap was
     const m2 = ++this._mark;
     this._setTimer(() => { if (this._mark === m2) this.close(); }, CLOSE_MS);
     return result;

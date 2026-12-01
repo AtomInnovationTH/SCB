@@ -64,7 +64,7 @@ function mk(cat, f) {
  * @param {{rows:Array[], fields:string[], states?:string[], snapshotUtc?:string, statusJoined?:boolean}|null} cat `layer.catalogue()`
  * @param {object|null} hl `layer.highlights()` (data/highlights.json: famous, crew, countries, names, breakups)
  * @param {{hidden?:string[], slYear?:number, slPlan?:string, alsoDead?:boolean, alsoStages?:boolean, alsoDebris?:boolean}} [opts] `hidden` = the kinds unticked in the
- *   key (Heaviest lights the shown ones only, as before); `slYear`/`slPlan` = the Starlink "Launched by" year and the filing Planned draws; `alsoDead` = "with dead ones"
+ *   key (Heaviest lights the shown ones only, as before; all kinds when the shown ones hold none); `slYear`/`slPlan` = the Starlink "Launched by" year and the filing Planned draws; `alsoDead` = "with dead ones"
  *   (each family row also lights its dead and no-status satellites); `alsoStages`/`alsoDebris` = "with rocket stages"/"with debris" (each country also lights those)
  * @returns {Array<object>} [] without a catalogue
  */
@@ -148,7 +148,10 @@ export function buildBoxes(cat, hl, opts = {}) {
       ...(fam.groups && fam.groups.length ? { inner: fam.groups.map((g) => ({ color: g.color, norads: [...g.norads] })) } : {}),
     }));
   }
-  const heavy = buildHeaviest(cat, opts.hidden || [], hl);
+  // Heaviest takes the shown kinds (§108 row 7); when they hold none (every kind hidden) it takes all kinds, so a tick shows its own kinds and lights
+  // them (§122 row 3) instead of an empty "0" row (owner 12-01, Sky 50, §124 row 3: "Heaviest shows "0" zero, nothing").
+  let heavy = buildHeaviest(cat, opts.hidden || [], hl);
+  if (heavy && heavy.count === 0 && (opts.hidden || []).length > 0) heavy = buildHeaviest(cat, [], hl);
   if (heavy) {
     out.push(mk(cat, {
       id: 'heavy', part: 'famous', path: ['famous'], label: 'Heaviest', norads: [...heavy.norads], names: namesOf(heavy.names), colourKinds: COOL_KINDS_STARLINK,

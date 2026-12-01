@@ -57,12 +57,15 @@ const TITLE_STYLE = {
 
 const HINT_STYLE = { fontSize: '1rem', letterSpacing: '0.15em', color: 'var(--hud-text, #ffe1a8)' };
 
-/** "Report a problem" (Telemetry 6, DECISIONS §120 rows 1-4): the HUD caution colours like RateMission's button; >= 44 px. */
+/**
+ * "Report a problem" (Telemetry 6, DECISIONS §120 rows 1-4): small and quiet in the bottom-right corner of the pause screen, not on the card (owner
+ * 12-01, Sky 50, §124 row 1: "smaller, on bottom right. Less "in the user's face demanding attention""); plain dim words, no frame or glow; the tap
+ * area stays >= 44 px (a blur card can show on the iPad). The inset matches RateMission's (16 px, the HUD edge inset).
+ */
 const REPORT_BTN_ID = 'report-problem-btn';
-const REPORT_BTN_CSS = 'margin-top:1.6rem;min-width:44px;min-height:44px;padding:0 22px;box-sizing:border-box;cursor:pointer;pointer-events:auto;'
-  + 'font-family:var(--font-mono);font-size:13px;letter-spacing:1px;color:var(--hud-label,#fff);'
-  + 'background:rgb(var(--hud-ink-rgb,0 0 0) / 0.85);border:1px solid rgb(var(--hud-caution-rgb,255 200 80) / 0.7);border-radius:6px;'
-  + 'box-shadow:0 0 12px rgb(var(--hud-caution-rgb,255 200 80) / 0.3);touch-action:manipulation;';
+const REPORT_BTN_CSS = 'position:absolute;right:16px;bottom:16px;min-width:44px;min-height:44px;padding:0 10px;box-sizing:border-box;cursor:pointer;pointer-events:auto;'
+  + 'font-family:var(--font-mono);font-size:11px;letter-spacing:0.5px;color:var(--hud-text,#ffe1a8);opacity:0.55;'
+  + 'background:transparent;border:none;text-decoration:underline;text-underline-offset:3px;touch-action:manipulation;';
 /** Pointer events the button keeps from the game (its click must still run). */
 const REPORT_BTN_STOP = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup'];
 
@@ -174,8 +177,8 @@ export class FocusPauseCard {
     Object.assign(hint.style, HINT_STYLE);
     card.appendChild(title);
     card.appendChild(hint);
-    if (this._onReport) card.appendChild(this._makeReportButton());
     el.appendChild(card);
+    if (this._onReport) el.appendChild(this._makeReportButton());   // on the layer, bottom right (§124 row 1), not on the card
     (d.body || d.documentElement).appendChild(el);
     this._el = el;
     this._hint = hint;
