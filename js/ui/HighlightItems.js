@@ -9,8 +9,9 @@
  *                      biggest named; the "Also light" buttons Stages and Debris add those kinds;
  *   Heaviest           every object over 1,000 kg of every kind the key shows now (working included, any height; a kind unticked in the key is
  *                      left out; Sky 34 E, not SkyLook's `isHeavyRow`): all of them lit, the heaviest 25 listed grouped by family.
- *   Families           Navigation, Weather, Internet fleets, Spy satellites (the catalogue's `fam` column), People on board (data/highlights.json
+ *   Families           Navigation, Weather, Internet fleets (the catalogue's `fam` column), People on board (data/highlights.json
  *                      `crew`): working ones lit first, the "Also light" button Dead adds the rest (Sky 33, DECISIONS §105 rows 1-3; Sky 42 §114 row 4).
+ *                      Spy satellites are no family since 12-01 (owner, §126 row 3): every one is marked military, so the "military" box rings them.
  *
  * Sky 44 (DECISIONS §116): every item here sets `litLook` (the layer draws its dots bigger and brighter and the rest dimmer); a named group of a family or
  * of Famous has a cool colour of its own (GROUP_COLOURS) and no name on a satellite; a station is named once ("ISS", "Tiangong").
@@ -380,13 +381,14 @@ export function buildItems(cat, hl, flag, extras, opts = {}) {
 }
 
 /* ---------------------------------------------------------------- Families (Sky 33, DECISIONS §105 rows 1-3)
- * Five rows under "Families": Navigation, Weather, Internet fleets, Spy satellites, People on board. A family lights its working satellites
+ * Four rows under "Families": Navigation, Weather, Internet fleets, People on board. A family lights its working satellites
  * first; its "Also light" button Dead adds the ones that stopped working or have no report. The code of each satellite is the catalogue's
- * `fam` column (scripts/skyPack.mjs `FAM`); People on board is the dated hand list in data/highlights.json `crew`. */
+ * `fam` column (scripts/skyPack.mjs `FAM`); People on board is the dated hand list in data/highlights.json `crew`. The Spy family (code 40) is gone
+ * (owner 12-01, DECISIONS §126 row 3: "remove spy category, fold into military"): all 631 code-40 rows carry `mil` (measured 12-01), so "military" holds them. */
 
-export const ID_FAM_NAV = 'fam-nav', ID_FAM_WEATHER = 'fam-weather', ID_FAM_NET = 'fam-net', ID_FAM_SPY = 'fam-spy', ID_FAM_CREW = 'fam-crew';
-/** The ids of the five family items, in menu order. */
-export const FAMILY_IDS = [ID_FAM_NAV, ID_FAM_WEATHER, ID_FAM_NET, ID_FAM_SPY, ID_FAM_CREW];
+export const ID_FAM_NAV = 'fam-nav', ID_FAM_WEATHER = 'fam-weather', ID_FAM_NET = 'fam-net', ID_FAM_CREW = 'fam-crew';
+/** The ids of the four family items, in menu order. */
+export const FAMILY_IDS = [ID_FAM_NAV, ID_FAM_WEATHER, ID_FAM_NET, ID_FAM_CREW];
 
 // Sky 34 F (owner 2026-11-25, "less wordy"): the hover says what a family is, then "as of <date>"; the old honesty sentences are gone (`honesty` stays '' on every item).
 const COUNTRY_TOP = 3;
@@ -442,8 +444,6 @@ export const FAMILY_DEFS = [
   { id: ID_FAM_NET, title: 'Internet', honesty: '',
     tag: 'Big fleets that carry internet and phone links from space: OneWeb, Kuiper, Qianfan, Guowang, Iridium. Starlink has its own box.',
     rows: [[31, 'OneWeb', 'a British fleet'], [32, 'Kuiper', 'Amazon\u2019s fleet'], [33, 'Qianfan', 'a Chinese fleet'], [34, 'Guowang', 'a Chinese fleet'], [35, 'Iridium', 'phone links']] },
-  { id: ID_FAM_SPY, title: 'Spy', honesty: '', by: 'state', codes: [40],
-    tag: 'Military satellites that take pictures, listen to radio signals or watch for missile launches.' },
 ];
 for (const d of FAMILY_DEFS) if (!d.codes) d.codes = d.rows.map((r) => r[0]);
 
@@ -554,7 +554,7 @@ export function buildFamilies(cat, hl, o) {
   const byCode = cat && Array.isArray(cat.rows) ? familyRows(cat) : null;
   if (!byCode) return [];
   const out = FAMILY_DEFS.map((d) => buildCodeFamily(cat, d, byCode, o.joined, o.famDead === d.id));
-  out.splice(4, 0, buildCrew(cat, hl));   // People on board comes last
+  out.push(buildCrew(cat, hl));   // People on board comes last
   return out.filter(Boolean);
 }
 

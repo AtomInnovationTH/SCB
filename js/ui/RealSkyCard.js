@@ -67,7 +67,7 @@ export const KIND_BOXES = Object.freeze({
 });
 /** The openers of the panel and the opener each sits under (null = a top box). Siblings = the openers with the same parent (on touch opening one closes the others). */
 export const OPENER_PARENT = Object.freeze({
-  satellites: null, starlink: 'satellites', 'by-mission': 'satellites', 'fam-nav': 'by-mission', 'fam-weather': 'by-mission', 'fam-net': 'by-mission', 'fam-spy': 'by-mission',
+  satellites: null, starlink: 'satellites', 'by-mission': 'satellites', 'fam-nav': 'by-mission', 'fam-weather': 'by-mission', 'fam-net': 'by-mission',
   debris: null, 'break-ups': 'debris', country: null, famous: null, you: null,
 });
 /** The words and hovers of the top boxes and the openers under them (what the player reads; ids are code names). */
@@ -183,8 +183,6 @@ const FLOOR_GLOBE = 4;
 const FLOOR_CHART = 5;
 /** Two clicks or taps on the open object's name within this many ms = "fly to it" (floor 4). */
 const NAME_DOUBLE_MS = 350;
-/** A mouse resting this long on a colour row previews that box lit until it leaves (Mac only; DECISIONS §122 row 4, plan rule 8). */
-export const PREVIEW_DWELL_MS = 300;
 /** The touch panel's tallest allowed height, px (Sky 23): see `panelPlacement`. */
 export const PANEL_MAX_PX_GLASS = 342;
 /** The key's row heights, px, mouse / touch (DECISIONS §122; the same 22 / 44 as the old key), and the indent of each level (§122 plan: 10 px per level). */
@@ -279,15 +277,20 @@ const HL_LIT_CSS = 'border-color:rgba(190,210,255,0.9);background:rgba(90,130,21
 /**
  * The key's tick box (12 px) and its mark (owner 2026-11-28, DECISIONS §114 row 3: "the check mark visual overlaps with check mark box"). The tick is a SHAPE inside
  * the box, never text: a check is a child span with a right and a bottom border turned 45 degrees, the dash of a half-ticked group a short bar, both centred in the
- * 10 px inside the border. The box carries `data-tick` = 'on' | 'off' | 'dash'.
+ * 10 px inside the border. The box carries `data-tick` = 'on' | 'off' | 'dash'. Ticked (or half-ticked) boxes are filled blue, unticked ones empty, and an unticked
+ * row is dimmed, so on and off differ at a glance (owner 12-01, §126 row 2: "User need to clearly see the difference of tick on/tick off").
  */
 const TICK_BOX_CSS = 'flex:none;position:relative;display:inline-block;width:12px;height:12px;box-sizing:border-box;border:1px solid #9fb0d0;border-radius:2px';
+const TICK_FILL_CSS = ';background:#4673cf;border-color:#a9c2f0';
 const TICK_MARK_CSS = 'position:absolute;left:50%;top:50%;display:none;box-sizing:border-box;pointer-events:none';
-const TICK_COLOR = '#e8eefc';
-/** Draw a tick box's mark. @param {HTMLElement} box the tick box (its first child is the mark) @param {'on'|'off'|'dash'} st */
+const TICK_COLOR = '#ffffff';
+/** An unticked row's opacity (a top box's row and a plain kind's keep their own: 0.6 and 0.45). */
+const ROW_OFF_OPACITY = '0.6';
+/** Draw a tick box's mark and fill. @param {HTMLElement} box the tick box (its first child is the mark) @param {'on'|'off'|'dash'} st */
 export function setTickShape(box, st) {
   if (!box) return;
   box.setAttribute('data-tick', st);
+  if (box.style) box.style.cssText = st === 'on' || st === 'dash' ? TICK_BOX_CSS + TICK_FILL_CSS : TICK_BOX_CSS;
   const m = box.children && box.children[0];
   if (!m) return;
   if (st === 'on') m.style.cssText = `${TICK_MARK_CSS};display:block;width:4px;height:7px;margin:-4px 0 0 -2px;border:solid ${TICK_COLOR};border-width:0 2px 2px 0;transform:rotate(45deg)`;
@@ -374,8 +377,6 @@ export class RealSkyCard {
     this._planRows = [];                            // Planned's filings (rows of the Starlink item), for the rows under its box
     this._own = 0;                                  // > 0 while the card itself calls the layer's setHighlight / clearHighlight (its emits are not Esc)
     this._inKinds = false;                          // > 0 while the card itself changes the layer's hidden kinds (refreshKinds then only redraws)
-    this._preview = null;                           // the id of a box shown lit until the mouse leaves (nothing saved; E3)
-    this._pvTimer = null;                           // the 300 ms dwell timer of a mouse resting on a colour row
     this._lead = null;                              // the object card's lead button now: { boxId, text } or null (rule 7)
     this._cardNorad = null;                         // the object the card shows now (a new one scrolls the panel to it)
     this._youSeen = '';                             // the You switches as last drawn (the marker's click turns details off out of the key's sight)
@@ -525,7 +526,7 @@ export class RealSkyCard {
     if (!L || typeof L.setHighlight !== 'function' || !this._psReady) return;
     const boxes = this._boxesNow();
     if (boxes.length === 0) return;
-    const h = compose(boxes, this._ps, { preview: this._preview });
+    const h = compose(boxes, this._ps);
     this._own++;
     try {
       if (!h) {
@@ -544,8 +545,6 @@ export class RealSkyCard {
   _hlOnLayer(h) {
     if (this._own > 0 || h) return;
     this._slOverlay = null;                          // a clear disposes the overlay for good (RealSkyLayer.clearHighlight)
-    this._pvDisarm();
-    this._preview = null;                            // an Esc ends a preview too (the layer's highlight is gone)
     const L = this._layer;
     // A clear while the layer is on a floor is the player's (Esc): every lit box unticks, visibly, and that is saved. The layer also clears itself when she leaves the
     // floors (isActive() is false then): the lit state stays, and the next arrival sends it again (`_panelStep`).
@@ -594,37 +593,8 @@ export class RealSkyCard {
     this._renderLegend();
   }
 
-  /* ---------------------------------------------------------------- the Mac row preview (rule 8) */
-
-  /** Stop the dwell timer of a row preview. */
-  _pvDisarm() { if (this._pvTimer !== null) { this._timers.clear(this._pvTimer); this._pvTimer = null; } }
-
-  /**
-   * A mouse came onto a colour row: after PREVIEW_DWELL_MS (still there) that box shows lit until the mouse leaves. Nothing is saved and no tick changes; a hidden kind's
-   * rows show for the preview only (compose gives the preview group `showHidden`). Never on touch (a finger sends no hover) and never off the globe.
-   * @param {string} id a box id @param {{pointerType?: string}} [ev]
-   */
-  _pvEnter(id, ev) {
-    if (this._glass || !ev || ev.pointerType !== 'mouse' || this._floor !== FLOOR_GLOBE || !this._psReady) return;
-    this._pvDisarm();
-    this._pvTimer = this._timers.set(() => {
-      this._pvDisarm();
-      if (this._glass || this._floor !== FLOOR_GLOBE || this._ps.lit.some((e) => e.id === id)) return;   // a lit box needs no preview
-      this._preview = id;
-      this._applyHighlight();
-    }, PREVIEW_DWELL_MS);
-  }
-
-  /** The mouse left the row (or the row was ticked, or the key was redrawn): the preview goes, the lit boxes stay. */
-  _pvLeave() {
-    this._pvDisarm();
-    if (this._preview === null) return;
-    this._preview = null;
-    this._applyHighlight();
-  }
-
-  /** The box a preview shows now, or null (tests and the browser probe). */
-  previewBox() { return this._preview; }
+  /* No preview on a mouse resting on a colour row (§122 row 4's row half, removed by the owner 12-01, §126 row 1: "User need to clearly see the difference of
+     tick on/tick off"): the globe lights only what is ticked. The dot hover (name and faint orbit, its own box under You, §125 row 2) stays. */
 
   /* ---------------------------------------------------------------- the card's lead button (rule 7) */
 
@@ -662,7 +632,6 @@ export class RealSkyCard {
     if (!lead) return false;
     const box = this._boxesNow().find((b) => b.id === lead.boxId);
     if (!box) return false;
-    this._pvLeave();
     for (const id of box.path) this.setGroupOpen(id, true);
     this.tickBox(box.id, true);
     this._scrollRowIntoView(`box-${box.id}`);
@@ -905,7 +874,6 @@ export class RealSkyCard {
    */
   hlTurnOff() {
     if (!this._psReady || this._ps.lit.length === 0) return null;
-    this._pvDisarm(); this._preview = null;          // a preview showing when `-` is pressed ends with it (review of E-b)
     const snap = { lit: this._ps.lit.map((e) => ({ id: e.id, c: e.c })) };
     this._ps = { ...this._ps, lit: [] };
     this._commit();
@@ -940,7 +908,6 @@ export class RealSkyCard {
     const h = hidden === true;
     if (h === this._panelHidden) return;
     this._panelHidden = h;
-    if (h) this._pvLeave();                          // the rows go out of sight: no leave event is sure to come, so a preview ends here
     if (this._els.root) {
       if (h && this._doc && this._doc.activeElement && this._els.root.contains && this._els.root.contains(this._doc.activeElement) && typeof this._doc.activeElement.blur === 'function') this._doc.activeElement.blur();
       this._syncDisplay();
@@ -1352,6 +1319,7 @@ export class RealSkyCard {
     row.setAttribute('aria-label', r.label);
     row.setAttribute('aria-checked', aria(r.tick));
     row.append(tickBox(r.tick));
+    if (r.tick === 'off' && r.t !== 'kind') row.style.opacity = ROW_OFF_OPACITY;   // §126 row 2: an unticked row reads off at a glance
     if (r.t === 'kind') {
       if (r.tick === 'off') row.style.opacity = '0.45';
       row.append(el('span', `flex:none;display:inline-block;width:7px;height:7px;border-radius:50%;background:${r.color}`), el('span', LABEL, r.label));
@@ -1365,9 +1333,7 @@ export class RealSkyCard {
       if (r.flag && r.flag.text) { const f = el('span', 'flex:none', r.flag.text); f.title = r.flag.name; row.append(f); }
       row.append(el('span', LABEL, r.label));
       if (r.count !== null && r.count !== undefined) row.append(el('span', 'flex:none;margin-left:auto;padding-left:4px;color:#8392b3', fmtInt(r.count)));
-      wireNode(row, () => { this._pvLeave(); this.tickBox(r.id); });
-      row.addEventListener('pointerenter', (ev) => this._pvEnter(r.id, ev));   // a mouse resting on the row previews the box (Mac only; rule 8)
-      row.addEventListener('pointerleave', () => this._pvLeave());
+      wireNode(row, () => this.tickBox(r.id));   // no preview on a mouse resting on the row: the globe shows only what is ticked (owner 12-01, §126 row 1)
     } else if (r.t === 'mil') {
       row.id = 'real-sky-key-military';
       row.append(el('span', `flex:none;display:inline-block;width:9px;height:9px;box-sizing:border-box;border:1px solid ${MIL_COLOR};border-radius:50%;margin:-1px`), el('span', LABEL, r.label));
@@ -1401,7 +1367,6 @@ export class RealSkyCard {
       this._rowEls = {};
       e.legend.textContent = '';
       for (const r of rows) { const node = this._makeRow(r, glass); if (node) { e.legend.append(node); this._rowEls[r.rid] = node; } }
-      this._pvLeave();                              // the rows the mouse rested on are gone: no leave event will come, so the preview ends here
     }
     if (rows.some((r) => r.t === 'years')) {
       e.years.style.display = 'block';

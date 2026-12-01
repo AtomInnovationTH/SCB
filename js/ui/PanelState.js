@@ -194,7 +194,7 @@ export function partOff(state, id, ctx) {
 /**
  * Turn a top box (or an opener) on: what it remembered comes back exactly (kinds, lit boxes with their colours, "with ..." boxes); with nothing
  * remembered (rule 10): Satellites and Debris show all their kinds, Famous lights "famous", Country lights `languageFlag`'s country (else United
- * States), a Navigation/Weather/Internet/Spy opener lights all its rows, Starlink shows its kind. `you` is the card's.
+ * States), a Navigation/Weather/Internet opener lights all its rows, Starlink shows its kind. `you` is the card's.
  * @param {object} state @param {string} id @param {{boxes: Array<object>, hidden: string[], languageFlag?: string|null}} ctx
  * @returns {{state: object, hidden: string[]}}
  */
@@ -233,7 +233,8 @@ export function partOn(state, id, ctx) {
  * order, `litLook` when any box has the lit look, `stage: 'globe'` only when every box is globe-only, `fade: 0` only when every box fades nothing, and
  * `rims` (a StarlinkRims spec, the lit Starlink boxes' merged; null when none: the card sets it on its one overlay object). A lit id the boxes do not
  * know is skipped. Nothing lit and no preview: null.
- * @param {Array<object>} boxes @param {object} state @param {{preview?: string|null}} [o] `preview` = the id of a box to show lit until the mouse leaves (nothing is saved)
+ * @param {Array<object>} boxes @param {object} state @param {{preview?: string|null}} [o] `preview` = the id of a box to show lit until the mouse leaves (nothing is saved;
+ *   no caller since the owner removed the row preview 12-01, DECISIONS §126 row 1)
  * @returns {object|null}
  */
 export function compose(boxes, state, o = {}) {

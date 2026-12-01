@@ -5,7 +5,7 @@
  * list of boxes, in the panel's order, each a group of dots that can be lit in its own colour (plan I-2, tmp/plans/sky-1130-panel.md):
  *
  *   Starlink layers   sl-53 sl-43 sl-97 sl-70 sl-other sl-planned (fixed colours, their own rims, no orbit rings of their own);
- *   By mission        fam-nav/<row> fam-weather/<row> fam-net/<row> fam-spy/<row> (one box per list row) and fam-crew (People);
+ *   By mission        fam-nav/<row> fam-weather/<row> fam-net/<row> (one box per list row) and fam-crew (People); no Spy (in "military", §126 row 3);
  *   Break-ups         bu-<id>, one per `hl.breakups` entry (fixed warm colour);
  *   Country           country/<flag code> (USA, RUS, CHN, EUR, ...);
  *   Famous            famous, heavy.
@@ -37,7 +37,7 @@ const COOL_KINDS = FAMILY_GROUP_KINDS;
 const COOL_KINDS_STARLINK = FAMOUS_GROUP_KINDS;
 
 /** The opener ids (plan I-2). */
-export const OPENERS = Object.freeze(['satellites', 'starlink', 'by-mission', 'fam-nav', 'fam-weather', 'fam-net', 'fam-spy', 'debris', 'break-ups', 'country', 'famous', 'you']);
+export const OPENERS = Object.freeze(['satellites', 'starlink', 'by-mission', 'fam-nav', 'fam-weather', 'fam-net', 'debris', 'break-ups', 'country', 'famous', 'you']);
 
 /** The kinds of lit rows of a norad list, in KIND_ORDER. */
 function kindsOf(cat, norads) {
