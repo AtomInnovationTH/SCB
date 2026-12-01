@@ -188,6 +188,8 @@ export class RealSkyLayer {
     this._showAll = false;
     this._milOn = false;                // the "military" box inside Satellites is ticked (rings drawn); saved, off by default
     this._loadMilitary();
+    this._hoverOrbitOn = true;          // the "orbit on hover" box under You (owner 12-01, DECISIONS §125 row 2); saved, on by default (§122 row 4)
+    try { this._hoverOrbitOn = !(this._storage && this._storage.getItem(StorageKeys.HOVER_ORBIT) === '0'); } catch (_) { this._hoverOrbitOn = true; }
     this._mil = null;                   // Uint8Array(N): 1 = a military satellite row (data/sky.json `mil`); null when the data has no such field
     this._milGroups = [];               // [{size, pts, geo, idx}] one ring Points per ring size, built only while the box is ticked
     this._milTex = null;
@@ -799,13 +801,14 @@ export class RealSkyLayer {
 
   /**
    * The Mac hover orbit (Sky 48 B3): shown for the hovered dot (not the selected one, which has its own ring) on floor 4, in its kind colour; filled when the
-   * hover changes and again every ORBIT_REFRESH_MS while shown; hidden when the hover clears (a touch, another floor, the mouse leaving). Cheap when nothing changed.
+   * hover changes and again every ORBIT_REFRESH_MS while shown; hidden when the hover clears (a touch, another floor, the mouse leaving) or the "orbit on hover"
+   * box is unticked (§125 row 2). Cheap when nothing changed.
    */
   _hoverOrbitShow() {
     const o = this._hoverOrbit;
     if (!o) return;
     const i = this._hover;
-    const on = i >= 0 && i !== this._selected && !!this._prop && !!this._cls && this._floor === FLOOR_NAVCOM && this.isActive() && this._loadState === 'ready' && this._dive !== true;
+    const on = this._hoverOrbitOn && i >= 0 && i !== this._selected && !!this._prop && !!this._cls && this._floor === FLOOR_NAVCOM && this.isActive() && this._loadState === 'ready' && this._dive !== true;
     if (!on) { o.visible = false; this._hoverOrbitRow = -1; return; }
     const now = this._now();
     if (this._hoverOrbitRow !== i || now - this._hoverOrbitMs >= ORBIT_REFRESH_MS) {
@@ -1329,6 +1332,22 @@ export class RealSkyLayer {
 
   _loadMilitary() {
     try { this._milOn = !!this._storage && this._storage.getItem(StorageKeys.REAL_SKY_MIL) === '1'; } catch (_) { this._milOn = false; }
+  }
+
+  /** True when the "orbit on hover" box under You is ticked: on the Mac a mouse resting on a dot draws its orbit faintly (§122 row 4, §125 row 2). */
+  hoverOrbitOn() { return this._hoverOrbitOn; }
+
+  /**
+   * Tick or untick the "orbit on hover" box (saved; on by default). Off hides a hover orbit at once (the next frame's `_hoverOrbitShow`).
+   * @param {boolean} on @returns {boolean} the state now
+   */
+  setHoverOrbit(on) {
+    const o = on === true;
+    if (o === this._hoverOrbitOn) return o;
+    this._hoverOrbitOn = o;
+    try { if (this._storage) this._storage.setItem(StorageKeys.HOVER_ORBIT, o ? '1' : '0'); } catch (_) { /* private mode: not saved */ }
+    this._hoverOrbitShow();
+    return o;
   }
 
   /** The ring Points now, one per ring size (probes and tests). */

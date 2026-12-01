@@ -58,6 +58,9 @@ export const StorageKeys = {
   /** ReachOrb / ClusterIcons: the "details" box under You on the globe's key (her own orbit drawn as a ring, the field card kept open): '1' = on;
    *  missing or anything else = off (Sky 48, DECISIONS §122 row 6). PLAYER-owned: a New player reset removes it. */
   YOU_DETAILS: 'sc_you_details_v1',
+  /** RealSkyLayer: the "orbit on hover" box under You on the globe's key (Mac: a mouse resting on a dot draws its orbit faintly): '0' = off; missing or
+   *  anything else = on (owner 2026-12-01, DECISIONS §125 row 2; on by default as built, §122 row 4). PLAYER-owned: a New player reset removes it. */
+  HOVER_ORBIT: 'sc_hover_orbit_v1',
   /** BlackPatchHeal's ring of the last 20 "centre went black on F4/F5" records (detected, which repair step healed it).
    *  Device-owned diagnostics, never in the run save; read back from the owner's browser
    *  (BLACK_SCREEN_TRIAGE.md, Producer 4). */

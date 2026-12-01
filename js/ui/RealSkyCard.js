@@ -382,7 +382,7 @@ export class RealSkyCard {
     this._specRows = [];                            // the key's rows as drawn now (panelState)
     this._rowEls = {};                              // row id -> its element
     this._keySig = '';
-    this._you = { range: null, details: null };     // the You box's two switches (setYouSwitches)
+    this._you = { range: null, details: null, hover: null };   // the You box's switches (setYouSwitches)
     this._offHl = null;
     this._glass = false;
     this._floor = null;
@@ -755,7 +755,7 @@ export class RealSkyCard {
   keyBoxes() {
     if (!this._els.legend) return [];
     const out = PART_IDS.filter((id) => id !== 'you');
-    if (this._you.range || this._you.details) out.push(REACH_NAME);
+    if (this._youList().length) out.push(REACH_NAME);
     return out;
   }
 
@@ -793,32 +793,43 @@ export class RealSkyCard {
     this._commit();
   }
 
-  /** The You box's tick from its two switches (the wired ones): 'on' (all on), 'off' (none), else 'dash'. */
+  /**
+   * The You box's switches shown now, in key order: [name, switch] for range, details and (Mac only: the iPad sends no hover) "orbit on hover" (§125 row 2),
+   * each only when wired.
+   * @returns {Array<[string, {isOn: () => boolean, setOn: (on: boolean) => void}]>}
+   */
+  _youList() {
+    const out = [];
+    for (const n of ['range', 'details', 'hover']) if (this._you[n] && !(n === 'hover' && this._glass)) out.push([n, this._you[n]]);
+    return out;
+  }
+
+  /** The You box's tick from its switches shown now: 'on' (all on), 'off' (none), else 'dash'. */
   _youState() {
-    const sw = [this._you.range, this._you.details].filter(Boolean);
+    const sw = this._youList().map(([, s]) => s);
     if (sw.length === 0) return 'off';
     const n = sw.filter((s) => s.isOn()).length;
     return n === 0 ? 'off' : n === sw.length ? 'on' : 'dash';
   }
 
   /** The You switches as one short text (a change shows in the key at the next frame, whoever made it: the ship card's marker click turns "details" off). */
-  _youSig() { const s = (x) => (x ? (x.isOn() ? '1' : '0') : '-'); return `${s(this._you.range)}${s(this._you.details)}`; }
+  _youSig() { const s = (x) => (x ? (x.isOn() ? '1' : '0') : '-'); return `${s(this._you.range)}${s(this._you.details)}${s(this._you.hover)}${this._glass ? 'g' : ''}`; }
 
   /**
    * Turn the You box off or on as one box (the globe's `-` and `+`, a tick on its row): off remembers which of its switches were on; on brings back exactly those
    * (rule 4), or with nothing remembered turns "range" on (rule 10; her ring and the open field card come only from her own tick on "details").
    */
   _youSet(on) {
-    const sw = { range: this._you.range, details: this._you.details };
+    const sw = Object.fromEntries(this._youList());
     const memory = { ...this._ps.memory };
     if (on) {
       const mem = memory.you ? memory.you.kinds : null;
       delete memory.you;
-      const anyOn = [sw.range, sw.details].some((s) => s && s.isOn());   // a tick on a half-ticked box (dash) completes it
-      const names = anyOn ? ['range', 'details'] : mem && mem.some((n) => sw[n]) ? mem.filter((n) => sw[n]) : (sw.range ? ['range'] : ['details']);
+      const anyOn = Object.values(sw).some((s) => s.isOn());   // a tick on a half-ticked box (dash) completes it
+      const names = anyOn ? Object.keys(sw) : mem && mem.some((n) => sw[n]) ? mem.filter((n) => sw[n]) : (sw.range ? ['range'] : Object.keys(sw).slice(0, 1));
       for (const n of names) if (sw[n] && !sw[n].isOn()) sw[n].setOn(true);
     } else {
-      const was = Object.keys(sw).filter((n) => sw[n] && sw[n].isOn());
+      const was = Object.keys(sw).filter((n) => sw[n].isOn());
       if (was.length) memory.you = { kinds: was, lit: [], also: {} };   // saved with the rest of the panel (the "top-box memories", rule 5)
       for (const n of was) sw[n].setOn(false);
     }
@@ -828,18 +839,18 @@ export class RealSkyCard {
   }
 
   /**
-   * Wire the You box's two switches (main.js): `range` = the blue band (ReachOrb), `details` = her own orbit ring with the field card kept open; each `{isOn(), setOn(on)}`.
-   * A missing one leaves its row out; with neither the You box is not shown.
-   * @param {{range?: {isOn: () => boolean, setOn: (on: boolean) => void}|null, details?: {isOn: () => boolean, setOn: (on: boolean) => void}|null}|null} sw
+   * Wire the You box's switches (main.js): `range` = the blue band (ReachOrb), `details` = her own orbit ring with the field card kept open, `hover` = "orbit on
+   * hover" (RealSkyLayer.setHoverOrbit; Mac only); each `{isOn(), setOn(on)}`. A missing one leaves its row out; with none the You box is not shown.
+   * @param {{range?: {isOn: () => boolean, setOn: (on: boolean) => void}|null, details?: {isOn: () => boolean, setOn: (on: boolean) => void}|null, hover?: {isOn: () => boolean, setOn: (on: boolean) => void}|null}|null} sw
    */
   setYouSwitches(sw) {
     const ok = (s) => (s && typeof s.isOn === 'function' && typeof s.setOn === 'function' ? s : null);
-    this._you = { range: ok(sw && sw.range), details: ok(sw && sw.details) };
+    this._you = { range: ok(sw && sw.range), details: ok(sw && sw.details), hover: ok(sw && sw.hover) };
     this._renderLegend();
   }
 
   /** The "range" box alone (the older wiring): `isOn()` = the blue band is shown, `setOn(on)` shows or hides it. @param {{isOn: () => boolean, setOn: (on: boolean) => void}|null} sw */
-  setReachSwitch(sw) { this.setYouSwitches({ range: sw, details: this._you.details }); }
+  setReachSwitch(sw) { this.setYouSwitches({ range: sw, details: this._you.details, hover: this._you.hover }); }
 
   /** Whether an opener is open (its rows show). */
   groupOpen(id) { return this._ps.open.includes(id); }
@@ -1196,7 +1207,7 @@ export class RealSkyCard {
   /**
    * The rows of the key, top to bottom (DECISIONS §122 row 2): the five top boxes, and under an open one its rows, a level deeper each (10 px). A row is
    * `{t, rid, depth, label, hover, ...}`: t 'part' (a top box or an opener; `tick` is null for an opener with no tick of its own), 'kind' (a plain kind box), 'box' (a colour
-   * box), 'mil', 'also' (a "with ..." box), 'plan' (a filing under a lit Planned), 'years' (the Starlink "Launched by" row), 'range' / 'details' (You). Nothing here
+   * box), 'mil', 'also' (a "with ..." box), 'plan' (a filing under a lit Planned), 'years' (the Starlink "Launched by" row), 'range' / 'details' / 'hover' (You). Nothing here
    * decides anything: the lists are PanelBoxes', the ticks PanelState's, the hidden kinds the layer's. With no catalogue (the panel shows only once the data is in, so
    * this is a bare card in a test) the colour boxes are none and the top boxes and kind boxes still draw.
    * @returns {Array<object>}
@@ -1269,10 +1280,12 @@ export class RealSkyCard {
     if (part('famous', 0, ptick('famous'))) for (const b of inPart('famous')) box(b, 1);
     // ---- You
     const you = this._you;
-    if (you.range || you.details) {
+    if (this._youList().length) {
       if (part('you', 0, this._youState())) {
         if (you.range) rows.push({ t: 'range', rid: 'range', depth: 1, label: 'range', hover: REACH_HINT, tick: you.range.isOn() ? 'on' : 'off', color: REACH_COLOR });
         if (you.details) rows.push({ t: 'details', rid: 'details', depth: 1, label: 'details', hover: 'details: your own orbit as a ring, and the card of your ship kept open', tick: you.details.isOn() ? 'on' : 'off', color: VisualLaw.COLORS.PLAYER });
+        // Mac only (§125 row 2, "for now" under You): a plain box, no colour dot (it lights nothing of its own)
+        if (you.hover && !this._glass) rows.push({ t: 'hover', rid: 'hover-orbit', depth: 1, label: 'orbit on hover', hover: 'orbit on hover: the dot under the pointer shows its orbit faintly', tick: you.hover.isOn() ? 'on' : 'off' });
       }
     }
     return rows;
@@ -1362,9 +1375,10 @@ export class RealSkyCard {
     } else if (r.t === 'also') {
       row.append(el('span', LABEL, r.label));
       wireNode(row, () => this.setAlsoOn(r.id));
-    } else if (r.t === 'range' || r.t === 'details') {
+    } else if (r.t === 'range' || r.t === 'details' || r.t === 'hover') {
       const sw = this._you[r.t];
-      row.append(el('span', `flex:none;display:inline-block;width:7px;height:7px;border-radius:50%;background:${r.color}`), el('span', LABEL, r.label));
+      if (r.color) row.append(el('span', `flex:none;display:inline-block;width:7px;height:7px;border-radius:50%;background:${r.color}`));
+      row.append(el('span', LABEL, r.label));
       wireNode(row, () => { if (sw) sw.setOn(!sw.isOn()); this.refreshKinds(); });
     }
     return row;

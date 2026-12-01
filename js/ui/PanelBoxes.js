@@ -139,11 +139,12 @@ export function buildBoxes(cat, hl, opts = {}) {
     }));
   }
 
-  // ---- Famous (the hand list; its GPS and Oldest Starlinks keep their own colours inside) and Heaviest (every object over 1,000 kg of the shown kinds)
+  // ---- Famous (the hand list, its row named "All famous" under the "Famous" top box, owner 12-01 §125 row 1; its GPS and Oldest Starlinks keep their own
+  //      colours inside) and Heaviest (every object over 1,000 kg of the shown kinds)
   const fam = buildFamous(cat, hl);
   if (fam) {
     out.push(mk(cat, {
-      id: 'famous', part: 'famous', path: ['famous'], label: 'Famous', norads: [...fam.norads], names: namesOf(fam.names), colourKinds: COOL_KINDS_STARLINK,
+      id: 'famous', part: 'famous', path: ['famous'], label: 'All famous', norads: [...fam.norads], names: namesOf(fam.names), colourKinds: COOL_KINDS_STARLINK,
       hover: `${fmtInt(fam.rows.length)} famous objects and groups${credit ? `, ${credit}` : ''}`,
       ...(fam.groups && fam.groups.length ? { inner: fam.groups.map((g) => ({ color: g.color, norads: [...g.norads] })) } : {}),
     }));

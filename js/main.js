@@ -2144,7 +2144,8 @@ async function init() {
     getMassBudget: () => armManager.getMassBudget(),
   });
   // The You box at the end of the globe's key (Sky 48, DECISIONS §122 row 6): "range" shows or hides the blue band around Earth (ReachOrb; DECISIONS §103 row 5), "details" draws her own
-  // orbit as a ring and keeps the field card of her ship open (NavcomFloor `youDetails`). Both are their own saved switches, not kinds: the `-` steps reach them through the card's You box.
+  // orbit as a ring and keeps the field card of her ship open (NavcomFloor `youDetails`), "orbit on hover" (Mac only) draws a hovered dot's orbit. Each is its own saved
+  // switch, not a kind: the `-` steps reach them through the card's You box.
   {
     const redraw = () => realSkyCard.refreshKinds();
     realSkyCard.setYouSwitches({
@@ -2155,6 +2156,11 @@ async function init() {
       details: {
         isOn: () => navcomFloor.youDetails.isOn(),
         setOn: (on) => { navcomFloor.youDetails.setOn(on); redraw(); },
+      },
+      // "orbit on hover" (owner 12-01, DECISIONS §125 row 2: "maybe under "YOU" for now"): the Mac's faint orbit under the mouse (§122 row 4), saved, on by default
+      hover: {
+        isOn: () => realSkyLayer.hoverOrbitOn(),
+        setOn: (on) => { realSkyLayer.setHoverOrbit(on); redraw(); },
       },
     });
   }
