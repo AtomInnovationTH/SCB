@@ -1303,7 +1303,8 @@ export class RealSkyCard {
         row.append(wrap);
         if (r.tick === 'off') row.style.opacity = '0.6';
       }
-      row.append(el('span', LABEL, r.label), el('span', `flex:none;margin-left:auto;padding:${glass ? '0 10px' : '0 4px'};color:#9fb0d0;font-size:11px;line-height:1`, r.open ? '\u25be' : '\u25b8'));
+      // the open arrow: 16 px on the Mac, 20 px on touch (Sky 52, owner 12-02, DECISIONS §127 row 3: "the arrows get bigger"; was 11 px, about 5 px wide)
+      row.append(el('span', LABEL, r.label), el('span', `flex:none;margin-left:auto;padding:${glass ? '0 8px' : '0 2px'};color:#9fb0d0;font-size:${glass ? 20 : 16}px;line-height:1`, r.open ? '\u25be' : '\u25b8'));
       wireNode(row, () => this.setGroupOpen(r.id, !r.open));
       return row;
     }

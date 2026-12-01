@@ -101,7 +101,9 @@ export const HOTKEY_GROUPS = [
     rows: [
       [['T', '/', 'Tab'], 'Next target', { id: 'next_target' }],
       [['Space'], 'Main action', { id: 'main_action' }],
-      [['Esc'], 'Back (on a page: to the globe)', { id: 'back' }],
+      // Sky 52 (owner 12-02, DECISIONS §127 row 2): Esc closes the open pane, else rides one floor up (ZoomLadder `command` 'esc'); on a page it
+      // goes to the globe, and on the globe (the top floor) it does nothing, so the old "Back" misled. English only: the old translations said "Back".
+      [['Esc'], 'Up a floor (a page: to the globe)', { id: 'esc_up' }],
       [['PgUp', '/', 'PgDn'], 'Next / previous page (from the globe on floor 4)', { id: 'pages' }],
       [['P'], 'Pause', { id: 'pause' }],
       [['B'], 'Upgrades (buy at the stop)', { id: 'upgrades' }],

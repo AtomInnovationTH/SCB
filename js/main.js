@@ -1987,6 +1987,12 @@ async function init() {
           return (l && l.floorId) ? l.floorId() : ladderController.currentFloor();
         },
         () => (cameraSystem && cameraSystem.ladderGrabMs ? cameraSystem.ladderGrabMs() : -Infinity)),
+      // Globe only: place names smaller and dimmer than the satellite names (Sky 52, owner 12-02, DECISIONS §127 row 4).
+      quiet: () => {
+        if (!(ladderController && ladderController.isActive())) return false;
+        const l = ladderController.ladder;   // allocation-free floor read, as calmFade's
+        return ((l && l.floorId) ? l.floorId() : ladderController.currentFloor()) === 4;
+      },
     });
 
     // Launch cameo: one plume from the home spaceport, same Earth group + mirrorLon as the city labels;

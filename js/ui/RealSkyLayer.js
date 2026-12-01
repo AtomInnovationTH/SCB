@@ -85,6 +85,15 @@ export const RING_EDGE_PX = 2;
 export const GROUP_RING_PX = 1.5;
 export const GROUP_RING_PX_GLASS = 2;
 export const GROUP_RING_OPACITY = 0.55;
+/**
+ * The Famous box's rings (its "All famous" and "Heaviest" rows and the inner colour groups of All famous: PanelState `compose` ids `famous`,
+ * `famous/inner<k>`, `heavy`) are fainter (Sky 52, owner 2026-12-02, DECISIONS §127 row 5: "Famous's rings fainter"); the first look lights Famous.
+ */
+export const FAMOUS_RING_OPACITY = 0.3;
+/** A group ring's opacity from its group id (see FAMOUS_RING_OPACITY). Pure. @param {string} groupId @returns {number} */
+export function groupRingOpacity(groupId) {
+  return /^(famous|heavy)(\/|:|$)/.test(String(groupId || '')) ? FAMOUS_RING_OPACITY : GROUP_RING_OPACITY;
+}
 export const GROUP_RING_MAX = 40;
 /** The Mac hover orbit (Sky 48 B3): the hovered dot's orbit, drawn faintly in its kind colour under the pointer (same widths as the group rings). */
 export const HOVER_ORBIT_OPACITY = 0.35;
@@ -1915,11 +1924,11 @@ export class RealSkyLayer {
     r.line.geometry.attributes.instanceStart.data.needsUpdate = true;
   }
 
-  /** Make one ring's fat line (group colour, 0.55 opacity, under the tapped ring) and fill it. */
+  /** Make one ring's fat line (group colour, 0.55 opacity, the Famous box's 0.3: `groupRingOpacity`; under the tapped ring) and fill it. */
   _ringAdd(spec, color, t, tBuilt = t) {
     const lg = new LineGeometry();
     lg.setPositions(new Float32Array(3 * (ORBIT_SEGMENTS + 1)));
-    const line = new Line2(lg, new LineMaterial({ color: 0xffffff, linewidth: this._isGlass() ? GROUP_RING_PX_GLASS : GROUP_RING_PX, transparent: true, opacity: GROUP_RING_OPACITY, depthWrite: false }));
+    const line = new Line2(lg, new LineMaterial({ color: 0xffffff, linewidth: this._isGlass() ? GROUP_RING_PX_GLASS : GROUP_RING_PX, transparent: true, opacity: groupRingOpacity(spec.groupId), depthWrite: false }));
     line.material.color.set(color || '#ffffff');
     line.frustumCulled = false;
     line.renderOrder = Constants.RENDER_ORDER.SPACECRAFT_TRANSPARENT - 0.2;   // under the tapped ring (0) and its dark edge (-0.1)

@@ -60,6 +60,14 @@ const CHAR_PX = 12 * MONO_ADVANCE_EM + 0.5;
 const CHAR_PX_SMALL = 11 * MONO_ADVANCE_EM + 0.5;
 /** Fixed label-box width overhead: dot + gap + pill padding (CSS px). */
 const LABEL_FIXED_PX = 24;
+/**
+ * The globe's quieter place names (Sky 52, owner 2026-12-02, DECISIONS §127 row 4: "place names drawn smaller and dimmer than satellite
+ * names"): while the `quiet` option says so (floor 4), a name's text is QUIET_FONT_PX (tier 1) / QUIET_FONT_PX_SMALL (tiers 2-3) instead of
+ * 12 / 11 px (the satellite names are 12 px, RealSkyLayer), and the whole label (dot and pill) is drawn at QUIET_OPACITY of its strength.
+ */
+export const QUIET_FONT_PX = 10;
+export const QUIET_FONT_PX_SMALL = 9;
+export const QUIET_OPACITY = 0.6;
 /** Estimated label-box height in CSS px (one text line + pill padding). */
 const LABEL_H_PX = 18;
 
@@ -377,6 +385,22 @@ export function makeCityCalm(getFloor, getGrabMs) {
     level = calmFadeStep(level, dt, idleMs);
     return level;
   };
+}
+
+/**
+ * The text size of a name: 12 px for tier 1, 11 px for tiers 2-3; on the globe (quiet) QUIET_FONT_PX / QUIET_FONT_PX_SMALL. Pure.
+ * @param {number} tier @param {boolean} quiet @returns {number} CSS px
+ */
+export function labelFontPx(tier, quiet) {
+  if (quiet) return tier === 1 ? QUIET_FONT_PX : QUIET_FONT_PX_SMALL;
+  return tier === 1 ? 12 : 11;
+}
+
+/** Put one name in or out of the globe's quiet look: its text size and its estimated pill width (the collision box) follow. */
+function setQuiet(item, quiet) {
+  const px = labelFontPx(item.tier, quiet);
+  if (item.textEl && item.textEl.style) item.textEl.style.fontSize = `${px}px`;
+  item.w = LABEL_FIXED_PX + item.name.length * (px * MONO_ADVANCE_EM + 0.5);
 }
 
 /**
@@ -775,6 +799,8 @@ export class CityLabels {
    *   these camera distances (farLabelFade); both absent = no far fade
    * @param {Function} [opts.calmFade] — (nowMs) => 0..1, a whole-layer multiplier asked once per frame (the globe's
    *   10 s calm, calmFadeStep); 0 hides every label; absent = 1
+   * @param {Function} [opts.quiet] — () => boolean, asked once per frame: true draws the names smaller and dimmer (QUIET_FONT_PX,
+   *   QUIET_OPACITY; the globe, Sky 52); absent = never
    * @param {Function} [opts.blockers] — () => ({n, a}) | null, asked once per frame: the lit objects' name boxes and rings (see
    *   `touchesLitBox`). A name whose pill or dot would touch one fades out over CITY_YIELD_MS and stays gone while it does; absent = none
    * @param {number} [opts.discFlipFrom] — from this camera distance outward a pill that would cross Earth's screen-disc
@@ -791,7 +817,7 @@ export class CityLabels {
    */
   attach({ parent, radius, camera, container, isActive = null,
            lonOffsetDeg = 0, mirrorLon = false,
-           fadeNear, fadeFar, lodNear, lodFar, farFadeNear, farFadeEnd, discFlipFrom, calmFade = null, blockers = null,
+           fadeNear, fadeFar, lodNear, lodFar, farFadeNear, farFadeEnd, discFlipFrom, calmFade = null, quiet = null, blockers = null,
            maxVisible = Infinity, maxVisibleLaunch = Infinity,
            occluders = null }) {
     if (!parent || !camera || !this._cities.length) return null;
@@ -863,6 +889,7 @@ export class CityLabels {
       farFadeEnd: Number.isFinite(farFadeEnd) ? farFadeEnd : null,
       discFlipFrom: Number.isFinite(discFlipFrom) ? discFlipFrom : null,
       calmFade: typeof calmFade === 'function' ? calmFade : null,
+      quiet: typeof quiet === 'function' ? quiet : null, _quiet: false,
       blockers: typeof blockers === 'function' ? blockers : null, _yPrev: null,
       radius, disc: makeDisc(), _pick: { fade: 1, hide: false },
       maxVisible, maxVisibleLaunch,
@@ -909,9 +936,12 @@ export class CityLabels {
       layer.parent.getWorldPosition(_center);
 
       const maxTier = lodMaxTier(_cam.distanceTo(_center), layer.lodNear, layer.lodFar);
+      // The globe's quieter names (Sky 52): on a change, every name's text size and estimated width follow; the dim rides farFade.
+      const quiet = !!(layer.quiet && layer.quiet());
+      if (quiet !== layer._quiet) { layer._quiet = quiet; for (const item of layer.items) setQuiet(item, quiet); }
       // Far camera (floor 4 out to 1300 u): the whole label fades out between farFadeNear and farFadeEnd.
       const farFade = farLabelFade(_cam.distanceTo(_center), layer.farFadeNear, layer.farFadeEnd) *
-        (layer.calmFade ? Math.max(0, Math.min(1, layer.calmFade(now))) : 1);
+        (layer.calmFade ? Math.max(0, Math.min(1, layer.calmFade(now))) : 1) * (quiet ? QUIET_OPACITY : 1);
       if (farFade <= 0) {
         for (const item of layer.items) this._hide(item);
         continue;
@@ -1254,7 +1284,7 @@ export class CityLabels {
 
     const text = document.createElement('span');
     text.textContent = name;
-    const fontPx = tier === 1 ? 12 : 11;
+    const fontPx = labelFontPx(tier, false);
     text.style.cssText = [
       // Negative margin puts the pill's left edge on the dot centre (sx), so
       // slotTransform()'s offsets are exact and match the slotBox()/pickSlot() collision box.
