@@ -961,7 +961,7 @@ export class RealSkyCard {
     input.autocomplete = 'off';
     input.spellcheck = false;
     input.setAttribute('aria-label', 'Search the real catalogue by name or number');
-    input.style.cssText = ['width:100%', 'box-sizing:border-box', 'margin-top:7px', 'padding:5px 7px', 'border-radius:4px', 'border:1px solid rgba(160,180,220,0.35)',
+    input.style.cssText = ['width:100%', 'box-sizing:border-box', 'padding:5px 7px', 'border-radius:4px', 'border:1px solid rgba(160,180,220,0.35)',
       'background:rgba(0,0,0,0.45)', 'color:#e8eefc', 'font:inherit', 'font-size:12px', 'outline:none', 'user-select:text', '-webkit-user-select:text'].join(';');
     const stop = (e) => e.stopPropagation();       // typing never reaches the game's key handlers
     for (const type of ['keydown', 'keyup', 'keypress']) input.addEventListener(type, stop);
@@ -994,8 +994,8 @@ export class RealSkyCard {
 
     // The key is the show/hide switch and the highlight in one tree (Sky 48, owner 2026-11-30, DECISIONS §122 rows 2-3): five top boxes, closed on a first visit,
     // each opening to rows indented 10 px per level; `_renderLegend` draws the rows from the boxes (PanelBoxes) and the ticks (PanelState).
-    // 44 px tall rows on glass, 22 px with a mouse. The search field stands under it, then the object's card.
-    const legend = el('div', 'display:flex;flex-direction:column;gap:2px;font-size:10px;letter-spacing:0;color:#aebbd6');
+    // 44 px tall rows on glass, 22 px with a mouse. The search field stands above it, at the top of the panel (owner 2026-12-01, DECISIONS §122 row 8), the object's card under it.
+    const legend = el('div', 'display:flex;flex-direction:column;gap:2px;margin-top:7px;font-size:10px;letter-spacing:0;color:#aebbd6');
     legend.id = 'real-sky-key';
     // One small credit line naming every source; a tap opens the full wording, a second tap closes it (owner 2026-11-17, DECISIONS §74 row 3).
     const credit = el('div', 'margin-top:2px;padding:4px 0 0;font-size:10px;line-height:1.3;color:#8392b3;cursor:pointer');
@@ -1011,7 +1011,7 @@ export class RealSkyCard {
     fail.id = 'real-sky-load-failed';
     const yr = this._buildYears(el);                // the Starlink "Launched by" row and Play: moved into the key under the open Starlink box
 
-    root.append(fail, legend, input, msg, card);
+    root.append(input, msg, fail, legend, card);
     d.body.appendChild(root);
     // A size change the render calls do not see (a late font) moves the panel's bottom too.
     if (typeof ResizeObserver !== 'undefined') { try { this._ro = new ResizeObserver(() => this._syncDodge()); this._ro.observe(root); } catch (_) { this._ro = null; } }
