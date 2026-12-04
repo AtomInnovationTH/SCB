@@ -34,6 +34,7 @@
  */
 
 import { FloorContract } from '../core/FloorContract.js';
+import { catchableCount } from '../core/missionProgress.js';
 import { ProxOverlay } from '../ui/ProxOverlay.js';
 import { ProxMiniSphere } from '../ui/ProxMiniSphere.js';
 import { ProxContextPanel } from '../ui/ProxContextPanel.js';
@@ -47,8 +48,34 @@ const FLOOR = FloorContract.byId(3);
  *  active. Own-module tunable (house rule: not FloorContract/Constants). */
 export const REFRESH_MS = 500;
 
-/** Marker search radius: the working range's outer edge (120 km in scene units); matches camera.distU[1] of the floor. */
-export const TACTICAL_RANGE_U = FLOOR.camera.distU[1];
+/**
+ * Marker search radius: 120 km in scene units. Until 2026-12-02 this was the camera range's outer edge (`camera.distU[1]`); the range
+ * now goes out to the route map (DECISIONS §128 row 1) and the markers' search radius stays what it was: a named number, not the range.
+ */
+export const TACTICAL_RANGE_U = 1.2;
+
+/**
+ * The route map's fields and satellites (what ProxOverlay's arcs draw), from a FieldRegistry. Pure. `pieces` is the catchable count
+ * (the number every count on screen shows, `catchableCount`); `hereId` is her own field, or the satellite she FLEW to. A satellite
+ * CALLED to her (`berthedHere()`: her field stays hers, she is still at her own height) is not a place on the map: it is left out of
+ * `sats` (it sits next to her ship, on her own field's arc), so no arc says "resupply satellite 500 km" while she is at 350 km.
+ * @param {object|null} reg a FieldRegistry (or anything with `isOn`, `fields`, `satellites`, `remainingCount`, `currentId`,
+ *   `berthedSatellite`, and optionally `berthedHere`)
+ * @returns {{fields:Array<{id:string,altKm:number,kind:string,pieces:number}>, sats:Array<{id:string,altKm:number}>, hereId:(string|null)}|null}
+ *   null when the field map is off
+ */
+export function buildFieldMap(reg) {
+  if (!reg || typeof reg.isOn !== 'function' || !reg.isOn() || typeof reg.fields !== 'function') return null;
+  const berth = typeof reg.berthedSatellite === 'function' ? reg.berthedSatellite() : null;
+  const called = !!(berth && typeof reg.berthedHere === 'function' && reg.berthedHere());
+  const sats = typeof reg.satellites === 'function' ? reg.satellites() : [];
+  const cur = typeof reg.currentId === 'function' ? reg.currentId() : null;
+  return {
+    fields: reg.fields().map((f) => ({ id: f.id, altKm: f.altKm, kind: f.kind === 'high' ? 'high' : 'low', pieces: catchableCount(reg, f.id) })),
+    sats: sats.filter((s) => !(called && s.id === berth.id)).map((s) => ({ id: s.id, altKm: s.altKm })),
+    hereId: berth && !called ? berth.id : cur,
+  };
+}
 
 const _nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -77,10 +104,13 @@ export class ProxNetFloor {
    *                 adapter; absent (with no miniSphere) ⇒ no minimap
    * @param {object} [deps.miniSphere] ProxMiniSphere-shaped adapter override (tests); takes precedence over deps.navSphere
    * @param {object} [deps.contextPanel] ProxContextPanel instance (default: fresh, DOM-guarded, inert headless)
+   * @param {function} [deps.getFieldMap] the route map's fields and satellites (`buildFieldMap(registry)`), read at the refresh throttle
    * @param {function} [deps.now] monotonic ms clock (tests)
    */
   constructor(deps = {}) {
     this._debrisSource = deps.debrisSource || null;
+    this._getFieldMap = deps.getFieldMap || null;
+    this._fieldMap = null;       // last read of the route map's fields (refresh throttle)
     this._player = deps.player || null;
     this._getFocusedCluster = deps.getFocusedCluster || null;
     this._onApproach = deps.onApproach || null;
@@ -145,13 +175,14 @@ export class ProxNetFloor {
   refresh(shipPos) {
     // Stamp the throttle window here so an activate()/approach() refresh also resets the poll. Dep-less instances read
     // NOTHING, not even the clock.
-    if (this._debrisSource || this._getFocusedCluster) this._lastRefreshMs = this._now();
+    if (this._debrisSource || this._getFocusedCluster || this._getFieldMap) this._lastRefreshMs = this._now();
     const pos = shipPos
       || this._lastShipPos
       || (this._player && this._player.getPosition && this._player.getPosition())
       || null;
 
     this._markers = [];
+    this._fieldMap = this._getFieldMap ? (this._getFieldMap() || null) : null;
     if (this._debrisSource && this._debrisSource.getEnhancedTargetList && pos) {
       const orbit = this._playerOrbit();
       if (orbit) {
@@ -260,6 +291,7 @@ export class ProxNetFloor {
    * marker position reads + projection + painting.
    * @param {function} [ctx.project] world→screen (worldVec3)->{x,y,visible}
    * @param {{x,y,z}} [ctx.shipPos] ship world position
+   * @param {{x,y,z}} [ctx.cameraPos] camera world position (with the ship's: the route map shows from `camera.mapFromU` out)
    * @param {number} [ctx.shipAngleRad] ship velocity heading on screen
    * @returns {{markers:Array, ship:object|null, shells:Array, insertion:object|null}|null} rendered descriptors (tests),
    *          or null while inactive
@@ -270,7 +302,7 @@ export class ProxNetFloor {
 
     // Throttled refresh, only when something can be read (dep-less instances never touch the clock). refresh() stamps
     // _lastRefreshMs itself, so an activate/approach refresh also resets this window.
-    if (this._debrisSource || this._getFocusedCluster) {
+    if (this._debrisSource || this._getFocusedCluster || this._getFieldMap) {
       const now = this._now();
       if (now - this._lastRefreshMs >= REFRESH_MS) {
         this.refresh(ctx.shipPos);
@@ -279,11 +311,14 @@ export class ProxNetFloor {
 
     // Live marker positions from the canonical refs; a despawned id drops off this frame's draw.
     const targets = [];
+    const hereId = this._fieldMap ? this._fieldMap.hereId : null;
+    let found = 0;     // her own field's pieces she has found: the targets the field laid (`fieldId` = the field she is at), not every scanned piece within 1,000 km
     for (const m of this._markers) {
       const d = m.debris;
       if (d && d.alive === false) continue;
       const posU = d && d._scenePosition ? d._scenePosition : null;
       if (!posU) continue;
+      if (hereId != null && d.fieldId === hereId) found++;
       targets.push({
         id: m.entry.id,
         estimatedPoints: m.entry.estimatedPoints,
@@ -302,6 +337,11 @@ export class ProxNetFloor {
         ? { candidates: this._plan.candidates, selectedIndex: this.getSelectedIndex() }
         : null,
       labelBudget: FLOOR.labelBudget,
+      // The route map (from FloorContract floor 3 `camera.mapFromU` out): the camera's place gives the distance, the fields the arcs;
+      // `found` is her own arc's "· N found" (the pieces of her own field she has scanned, today's markers).
+      cameraPos: ctx.cameraPos || null,
+      fieldMap: this._fieldMap,
+      found,
     }, ctx.project);
     // Remember THIS frame's candidate screen points so the hub's tap path can hit-test them (the overlay canvas is
     // pointer-events:none). A reference to the overlay's returned descriptors, not a copy: no allocation.

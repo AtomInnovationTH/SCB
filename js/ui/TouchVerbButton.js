@@ -1,12 +1,15 @@
 /**
  * TouchVerbButton.js - controls a touch player had no way to reach, glass only.
  *
- *   FLY THERE  (floor 4)        The Space key on floor 4 flies the transfer to the focused cluster. The button sends the
+ *   FLY TO <place> (floor 4)    The Space key on floor 4 flies the transfer to the focused cluster. The button sends the
  *                               SAME key (KeyDispatch.pressKey('Space')), so the ladder's verb dispatch runs
  *                               (LadderController._dispatchVerb -> NavcomFloor.planTransfer -> main.js onPlanTransfer ->
  *                               DEBRIS_MAP_CLUSTER_SELECTED -> engageCluster). Never `planTransfer()` directly (the nets
- *                               lane will point the same verb at "go to the picked row"). Its label comes from the floor's
- *                               Space verb through VERB_LABELS, so a new verb is one more row, not new button logic.
+ *                               lane will point the same verb at "go to the picked row"). It names its place (Sky 54, §128
+ *                               row 5): "FLY TO 525 KM" for a field row, "FLY TO SATELLITE" for a satellite row
+ *                               (WhereNextList.chipLabel, the list open); a cluster focused with the list closed
+ *                               "FLY TO PIECES"; its first text is the floor's Space verb label from VERB_LABELS
+ *                               ("FLY TO FIELD"), so a new verb is one more row, not new button logic.
  *                               Shown while floor 4 has a focused cluster, the ladder is not riding, and Space would act
  *                               (not swallowed by the codex, help, the old map, a ceremony, a pause).
  *   DE-SPIN    (floors 2-3)     Press and HOLD to fire the mother's de-spin laser (the L key, held). It shows only while the
@@ -51,8 +54,19 @@ export const FLY_BTN_ID = 'touch-verb-fly';
 export const DESPIN_BTN_ID = 'touch-verb-despin';
 export const WIDE_BTN_ID = 'touch-verb-widescan';
 
-/** The floor's Space verb (FloorContract spaceVerb) -> the label of the button that sends Space. One row per verb. */
-export const VERB_LABELS = Object.freeze({ 'plan-transfer': 'FLY THERE' });
+/**
+ * The floor's Space verb (FloorContract spaceVerb) -> the label of the button that sends Space. One row per verb. The label here is the
+ * button's first text, before any place is known; `flyLabel()` names what a tap does now (Sky 54, DECISIONS §128 row 5): a row of the
+ * open "where next" list by its own word, a focused cluster with the list closed FLY_TO_PIECES_LABEL.
+ */
+export const VERB_LABELS = Object.freeze({ 'plan-transfer': 'FLY TO FIELD' });
+/**
+ * The chip with the "where next" list closed (mid-mission) and a cluster focused. It does NOT name a height: with fields on that
+ * cluster the tap starts the autopilot toward the pieces around her (DebrisField.js:5858; main.js onPlanTransfer ->
+ * engageCluster), and she is already at the cluster's height, so "FLY TO 525 KM" at 525 km would be false. Measured 2026-12-02
+ * (16 px B612 Mono bold): narrower than "FLY TO SATELLITE" (243 px), so CHOOSE_LEFT[4] still clears it.
+ */
+export const FLY_TO_PIECES_LABEL = 'FLY TO PIECES';
 export const DESPIN_LABEL = 'DE-SPIN';
 export const WIDE_LABEL = 'WIDE SCAN';
 
@@ -91,10 +105,11 @@ export const CHOOSE_FLOORS = Object.freeze([2, 3, 4]);
  */
 export const CHOOSE_BOTTOM_PX = Object.freeze({ 2: BOTTOM_PX[2] + 60, 3: BOTTOM_PX[3], 4: BOTTOM_PX[4] });
 /**
- * CSS `left` of the CHOOSE button's left edge: floor 2 centred (with CHOOSE_TRANSFORM); floors 3-4 start 100 px right of the
- * centre line, 23 px clear of the widest floor button (~154 px wide, half 77).
+ * CSS `left` of the CHOOSE button's left edge: floor 2 centred (with CHOOSE_TRANSFORM); floor 3 starts 100 px right of the
+ * centre line, 23 px clear of its widest button (~154 px wide, half 77). Floor 4 starts 132 px right: the named chip is wider
+ * (measured 2026-12-02, 16 px B612 Mono bold, headless Chromium: "FLY TO 525 KM" 208 px, "FLY TO SATELLITE" 243 px, half 122).
  */
-export const CHOOSE_LEFT = Object.freeze({ 2: '50%', 3: 'calc(50% + 100px)', 4: 'calc(50% + 100px)' });
+export const CHOOSE_LEFT = Object.freeze({ 2: '50%', 3: 'calc(50% + 100px)', 4: 'calc(50% + 132px)' });
 export const CHOOSE_TRANSFORM = Object.freeze({ 2: 'translateX(-50%)', 3: 'none', 4: 'none' });
 
 /** Re-read cadence for what no event announces (cluster focus, tumble). */
@@ -123,7 +138,7 @@ export class TouchVerbButton {
    * @param {() => (number|null)} deps.getFloor       live ladder floor, null when the ladder is not active
    * @param {() => (string|null)} [deps.getSpaceVerb] floor -> that floor's Space verb; default FloorContract.byId(floor).spaceVerb
    * @param {() => (string|null)} [deps.getChoiceLabel]  NavcomFloor.choiceLabel - while the "where next" list is open, the chip's
-   *                                                  word ('FLY THERE' on a field row, 'STAY' on the Stay row); null otherwise
+   *                                                  word ('FLY TO 525 KM' on a field row, 'STAY' on the Stay row); null otherwise
    * @param {() => boolean} [deps.isInputBlocked]     the game would swallow the key: not gameplay, paused, codex / help / old map open, a ceremony
    * @param {(code:string) => *} deps.press           KeyDispatch.pressKey
    * @param {(code:string) => *} deps.hold            KeyDispatch.holdKey (keydown only)
@@ -161,7 +176,7 @@ export class TouchVerbButton {
     if (!this._glass || !deps.doc || !deps.parent) return;
     const doc = deps.doc;
 
-    this.flyEl = this._makeButton(doc, FLY_BTN_ID, 'FLY THERE');
+    this.flyEl = this._makeButton(doc, FLY_BTN_ID, VERB_LABELS['plan-transfer']);
     this.despinEl = this._makeButton(doc, DESPIN_BTN_ID, DESPIN_LABEL);
     this.wideEl = this._makeButton(doc, WIDE_BTN_ID, WIDE_LABEL);
     this.chooseEl = this._makeButton(doc, CHOOSE_BTN_ID, CHOOSE_LABEL);
@@ -274,9 +289,11 @@ export class TouchVerbButton {
   }
 
   /**
-   * FLY THERE's label now, or null when it is not on offer: glass, floor 4, the floor's Space verb has a button, a
-   * cluster is focused, the ladder is not riding and Space would act. While the "where next" list is open a cluster need
-   * not be focused: the chip is the pick, "FLY THERE" on a field row and "STAY" on the Stay row, and its tap is the same Space.
+   * The fly chip's label now, or null when it is not on offer: glass, floor 4, the floor's Space verb has a button, a
+   * cluster is focused, the ladder is not riding and Space would act. It names what the tap does (Sky 54, §128 row 5). With the
+   * list closed (mid-mission) that is the pieces of the focused cluster: "FLY TO PIECES", never its height (she is at that
+   * height; the tap starts the autopilot toward the pieces). While the "where next" list is open a cluster need not be focused:
+   * the chip is the pick, named by the focused row ("FLY TO 525 KM", "FLY TO SATELLITE", "STAY", ...), and its tap is the same Space.
    */
   flyLabel() {
     if (!this._glass || this._disposed) return null;
@@ -291,7 +308,7 @@ export class TouchVerbButton {
     try { c = this._d.getFocusedCluster ? this._d.getFocusedCluster() : null; } catch (_e) { c = null; }
     if (!c) return null;
     if (this._blocked()) return null;
-    return label;
+    return FLY_TO_PIECES_LABEL;
   }
 
   /**

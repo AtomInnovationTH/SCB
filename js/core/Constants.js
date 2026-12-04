@@ -4799,7 +4799,7 @@ export const Constants = {
       // radial_menu: keeps its historical id so old saves restore cleanly; it now tracks the fleet-recall verb
       //   (Shift+R → ARM_RECALL_ALL). The C-hold radial wheel is gone; dual-arm throughput is taught via direct keys.
       // orbital_hohmann: discovered when the ch11_hohmann lesson is finished (the player flew a cluster transfer,
-      //   FLY THERE / Space, after the lesson pointed at the LEO window pane). The porkchop viz is deferred (EN-5/6).
+      //   the FLY TO button / Space, after the lesson pointed at the LEO window pane). The porkchop viz is deferred (EN-5/6).
       { id: 'confirm_before_fire', label: 'Confirm Before Launch', key: null, tier: 3, category: 'awareness', hudGroup: null, prereqs: [], prereqType: 'none', noReminder: true,  triggerEvent: 'CONJUNCTION_ALERT', triggerFilter: (d) => d && d.reason === 'ACTIVE_SAT_ARMING' },
       { id: 'radial_menu',         label: 'Fleet Recall',        key: 'Shift+R', say: 'Press Shift R to reel in all daughters.',  tier: 3, category: 'collect',   hudGroup: 'fleet', prereqs: [], prereqType: 'none', noReminder: false, triggerEvent: 'ARM_RECALL_ALL' },
       // speed_dial: discovered by moving the dial (LAUNCH_SPEED_CHANGED); the wide-sweep beat teaches its
@@ -5324,7 +5324,7 @@ export const Constants = {
     SIDE_CHOOSE_PX: 460,      // the biggest square while the list is open
     SIDE_TRIP_PX: 560,        // the list is closed during the trip: the map may grow
     MIN_SIDE_PX: 240,         // narrower than this the map is not shown
-    LIST_BOTTOM_PX: 208,      // copies of the list's CSS (WhereNextList.js): bottom edge 208 px up (164 before Sky 31 lifted the page dots and the FLY THERE chip 44 px),
+    LIST_BOTTOM_PX: 208,      // copies of the list's CSS (WhereNextList.js): bottom edge 208 px up (164 before Sky 31 lifted the page dots and the fly chip 44 px; it now reads FLY TO 525 KM and the like, Sky 54),
     LIST_WIDTH_PX: 580,       // width min(580, 100vw - 24) at the bottom centre,
     LIST_SIDE_PX: 12,         // (the 12 of that 24, per side),
     LIST_TOP_CLEAR_PX: 280,   // and a height that never passes 100vh - 488, i.e. its top is never above y 280

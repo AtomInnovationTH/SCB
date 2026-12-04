@@ -137,7 +137,7 @@ import { LadderSfx } from './systems/LadderSfx.js';
 import { clusterSelected } from './systems/LadderBridge.js';
 import { NavcomFloor } from './systems/NavcomFloor.js';
 import { earthTurnTrigger } from './systems/EarthTurn.js';
-import { ProxNetFloor } from './systems/ProxNetFloor.js';
+import { ProxNetFloor, buildFieldMap } from './systems/ProxNetFloor.js';
 import { SdaFloor } from './systems/SdaFloor.js';
 import { PageRow, createDebrisPage } from './ui/PageRow.js';
 import { AirPage } from './systems/AirPage.js';
@@ -158,6 +158,7 @@ import { tripWarpArgs, isTripBurning } from './systems/TransferTrip.js';
 import { SimClock, netsFlying } from './systems/SimClock.js';
 import { MissionGasTally, bindMissionGasTally } from './systems/MissionGasTally.js';
 import { RangeMap } from './ui/RangeMap.js';
+import { RouteMap, tripLineText } from './ui/RouteMap.js';
 import { FloorContract } from './core/FloorContract.js';
 import { RailIndicator } from './ui/RailIndicator.js';
 import { DetailSlider, shortSliderRect } from './ui/DetailSlider.js';
@@ -186,7 +187,7 @@ import { pressKey as dispatchKeyPress } from './core/KeyDispatch.js';
 import { holdKey as dispatchKeyHold, releaseKey as dispatchKeyRelease } from './core/KeyDispatch.js';   // DE-SPIN holds KeyL
 import { TouchActionChip } from './ui/TouchActionChip.js';
 import { TouchVerbButton } from './ui/TouchVerbButton.js';
-import { WhereNextList } from './ui/WhereNextList.js';
+import { WhereNextList, ROUTE_SORT_LABELS } from './ui/WhereNextList.js';
 import { HeightScale } from './ui/HeightScale.js';
 import { buildWhereNextRows } from './systems/WhereNextRows.js';
 import { plan as planRoutes } from './systems/RoutePlanner.js';
@@ -204,7 +205,7 @@ import perfReportOverlay, { captureBootInfo } from './ui/PerfReportOverlay.js';
 import { isAvifSupported } from './scene/Earth.js';
 import { profileFlags } from './core/ProfileFlags.js';
 import { devShotGate } from './core/DevShotGate.js';
-import { isDevHost, devSearch, devStartMission, devStartBoss, installDevStart } from './core/DevHost.js';
+import { isDevHost, devSearch, devStartMission, devStartBoss, devStartTrip, installDevStart } from './core/DevHost.js';
 import { PlayRecorder } from './systems/PlayRecorder.js';
 import { wirePlayNotes } from './systems/PlayNotes.js';
 import { stageHoldScenario, holdStatus, netBlockFor } from './dev/holdScenario.js';
@@ -804,6 +805,7 @@ let issConjunctionBoss;
 let starlinkCascadeBoss;
 let resourceSystem;
 let rangeMap = null;          // the orbital range map beside the where-next list (ui/RangeMap.js); built in the ladder block
+let routeMap = null;          // the floor 3 route map (ui/RouteMap.js; Sky 54): the routes drawn from her ship when zoomed out; built with the where-next list
 let missionGasTally = null;   // "this mission" engine gas for the range map's second gas line (built with the where-next list)
 let sensorSystem;
 let cargoSystem;
@@ -1723,6 +1725,8 @@ async function init() {
 
   cameraSystem = new CameraSystem(camera, canvas, scene, sceneManager);
   cameraSystem.setPlayer(player);   // pod-muzzle anchor for the mother net ceremony
+  // Floor 3's route map looks across her orbit plane from the Sun's side (Sky 54 lane D, DECISIONS §128 row 1)
+  cameraSystem.setLadderSunDirSource(() => (sunLight ? sunLight.sunDirection : null));
 
   // Mothership inspection callouts (in-world 3D labels); gated internally on the inspection events.
   motherCallouts = new MotherCallouts(player, camera, {
@@ -2180,6 +2184,8 @@ async function init() {
     // F5 corner minimap ('NavSphere:corner-minimap'): the shipped orb, re-mounted small while PROX NET is active.
     navSphere,
     getFocusedCluster: () => navcomFloor.getFocusedCluster(),
+    // The route map (floor 3 zoomed out to 2 u and beyond, DECISIONS §128): every field and resupply satellite by height.
+    getFieldMap: () => buildFieldMap(fieldRegistry),
     onApproach: (cluster, arrivalPoint) => {
       clusterSelected(eventBus, Events, cluster);   // LadderBridge, before engage
       return autopilotSystem.engageCluster(cluster, { arrivalPoint });
@@ -2295,6 +2301,24 @@ async function init() {
       isInputBlocked: () => whereNextInputBlocked(),
     });
     navcomFloor.setWhereNext(whereNextList);
+    // The floor 3 route map (Sky 54, DECISIONS §128): the same three routes as the list's Routes section, drawn from her ship when she
+    // is zoomed out on floor 3, with one button that picks the first stop (the same pick: notePick + pickWhereNext).
+    routeMap = new RouteMap({
+      doc: (typeof document !== 'undefined') ? document : null,
+      getPlan: () => { const s = gameFlowManager.routePanelState(); return s ? planRoutes(s, { sortBy: whereNextList.sortBy() }) : null; },
+      selectable: () => buildWhereNextRows(fieldRegistry, gameFlowManager.whereNextRowsOpts()).selectable,
+      onFly: (id) => { if (rangeMap) rangeMap.notePick(id); return gameFlowManager.pickWhereNext(id); },
+      sortText: () => ROUTE_SORT_LABELS[whereNextList.sortBy()] || whereNextList.sortBy(),
+      // cheap plain flags: a mission start owed and a choice pending (the planner is never asked on a timer)
+      stateKey: () => `${gameFlowManager.missionStartOwed() ? 1 : 0}${gameFlowManager.trip && gameFlowManager.trip.isChoosing() ? 1 : 0}`,
+      isInputBlocked: () => whereNextInputBlocked(),
+      tripLine: () => tripLineText(gameFlowManager.trip),
+      glass: () => GestureHints.isGlass(),
+    });
+    // The events that change a route (the same ones the where-next list re-plans on): ask the planner at the next frame.
+    for (const ev of [Events.DEBRIS_CAPTURED, Events.ARM_CAPTURED, Events.BIG_PIECE_FATE, Events.BIG_PIECE_DISPOSED, Events.SCAN_DISCOVERY, Events.TARGET_DISCOVERED]) {
+      eventBus.on(ev, () => { if (routeMap) routeMap.markDirty(); });
+    }
     // What her catches gave and her own moves used since the last where-next pick (a trip's burn is not counted).
     missionGasTally = new MissionGasTally({ counters: () => resourceSystem, isBurning: isTripBurning });
     missionGasTally.mark();
@@ -3343,6 +3367,8 @@ async function init() {
     if (gameFlowManager && gameFlowManager.paused) return null;
     if (!ladderController || !ladderController.isActive()) return null;
     const floor = ladderController.currentFloor();
+    // Floor 3, zoomed out: a tap on a drawn route line picks that route (RouteMap's 20 px band); a drag never reaches here
+    if (floor === 3 && routeMap && routeMap.tapAt(x, y)) return 'route';
     if (floor === 3 && proxNetFloor && proxNetFloor.lastInsertionPoints) {
       const hit = tapNearestWithin(proxNetFloor.lastInsertionPoints(), x, y);
       if (hit) { proxNetFloor.selectInsertion(hit.point.zone); return 'insertion'; }
@@ -3673,6 +3699,10 @@ async function init() {
     if (devMission) {
       installDevStart({ eventBus, Events, gameState, scoringSystem, onboardingDirector, mission: devMission, debrisPerMission: Constants.MISSIONS.DEBRIS_PER_MISSION, orbitalView: GameStates.ORBITAL_VIEW });
       console.info(`[Dev] new games start at training mission ${devMission} via ?mission=${devMission}`);
+    } else if (devStartTrip(window.location)) {
+      // ?trip=1: a new game reaches the boundary after training mission 3 with "Where next?" open (the floor 3 route map, Sky 54 lane B).
+      installDevStart({ eventBus, Events, gameState, scoringSystem, onboardingDirector, mission: 4, debrisPerMission: Constants.MISSIONS.DEBRIS_PER_MISSION, orbitalView: GameStates.ORBITAL_VIEW, openWhereNext: () => gameFlowManager.openWhereNextNow() });
+      console.info('[Dev] new games start at the boundary after training mission 3 with "Where next?" open via ?trip=1');
     } else if (devStartBoss(window.location)) {
       // ?boss=starlink: a new game starts at the boundary into mission 9, so Houston's Starlink warning comes with the start kit (plan route-1130-starlink W2).
       const bossMission = Constants.STARLINK_BOSS.MISSION;
@@ -7762,7 +7792,21 @@ function updateCamera(dt, timestamp) {
       z: shipPos.z + (vel.z / vmag) * eps,
     });
     const shipAngleRad = Math.atan2(s1.y - s0.y, s1.x - s0.x);
-    proxNetFloor.update({ project: navcomProject, shipPos, shipAngleRad });
+    proxNetFloor.update({ project: navcomProject, shipPos, shipAngleRad, cameraPos: (cameraSystem && cameraSystem.camera) ? cameraSystem.camera.position : null });
+  }
+
+  // The floor 3 route map (Sky 54): after the camera moved; shows only on floor 3 at `mapFromU` or farther, hides itself otherwise.
+  if (routeMap) {
+    try {
+      const rmOn = !!(ladderController && ladderController.isActive() && ladderController.currentFloor() === 3
+        && gameState.isGameplay() && !(gameFlowManager && gameFlowManager.paused) && cameraSystem && cameraSystem.camera);
+      if (rmOn) {
+        cameraSystem.camera.updateMatrixWorld();
+        routeMap.update({ active: true, project: navcomProject, shipPos: player.getPosition(), shipVel: player.getVelocity(), camPos: cameraSystem.camera.position });
+      } else {
+        routeMap.update({});
+      }
+    } catch (e) { console.error('[GameLoop] routeMap:', e); }
   }
 
   // Daughter reach bubble (floors 2-3): same slot, after the camera moved; hides itself on other floors, in training 1-3
@@ -7772,7 +7816,7 @@ function updateCamera(dt, timestamp) {
       // Hidden (floors 1, 4, 5, training 1-3): no position / velocity copies, no matrix refresh; update({}) only hides it.
       if (daughterReachBubble.wantsFrame()) {
         if (cameraSystem && cameraSystem.camera) cameraSystem.camera.updateMatrixWorld();
-        daughterReachBubble.update({ shipPos: player.getPosition(), shipVel: player.getVelocity(), project: _reachProject });
+        daughterReachBubble.update({ shipPos: player.getPosition(), shipVel: player.getVelocity(), project: _reachProject, camPos: (cameraSystem && cameraSystem.camera) ? cameraSystem.camera.position : null });
       } else {
         daughterReachBubble.update({});
       }

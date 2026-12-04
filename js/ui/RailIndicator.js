@@ -91,6 +91,10 @@ export class RailIndicator {
     this._visible = false;
     /** Kept out of sight by the caller (setSuppressed): opacity 0, no pointer, no wake lifts it. */
     this._suppressed = false;
+    /** Sky 54 E2: kept out of sight by the rail itself on a touch screen's floor 4 (refresh reads the floor): the floor 4 panel takes its place. */
+    this._glassTop = false;
+    /** Whether the rail is out of sight now for either reason (the one flag every other write reads). */
+    this._out = false;
     this._built = false;
     this._toastTimer = null;
     // Reused notchState() output: refresh() runs per frame, so no per-notch allocation.
@@ -308,7 +312,7 @@ export class RailIndicator {
   show() {
     this._build();
     this._visible = true;
-    if (this._root) this._root.style.opacity = this._suppressed ? '0' : '1';
+    if (this._root) this._root.style.opacity = this._out ? '0' : '1';
     if (this._edgeChrome) {
       const now = this._clock();
       this._edgeChrome.wake('rail', now);
@@ -328,7 +332,15 @@ export class RailIndicator {
     const want = !!on;
     if (want === this._suppressed) return;
     this._suppressed = want;
-    if (want) {
+    this._syncOut();
+  }
+
+  /** @private Out of sight for either reason (setSuppressed, or the touch screen's floor 4): write-on-change, so the per-frame call is free. */
+  _syncOut() {
+    const out = this._suppressed || this._glassTop;
+    if (out === this._out) return;
+    this._out = out;
+    if (out) {
       if (this._root) this._root.style.opacity = '0';
       this._phase = null;   // the next un-suppress re-applies the phase
       this._dropClickable();
@@ -337,8 +349,8 @@ export class RailIndicator {
     }
   }
 
-  /** @returns {boolean} whether the rail is being kept out of sight (setSuppressed) */
-  isSuppressed() { return this._suppressed; }
+  /** @returns {boolean} whether the rail is being kept out of sight (setSuppressed, or a touch screen's floor 4) */
+  isSuppressed() { return this._out; }
 
   /** Hide the rail (clears denial feedback); resets the cached phase so the next show re-applies (hide() is the menu, not a sleep). */
   hide() {
@@ -392,6 +404,10 @@ export class RailIndicator {
    */
   refresh(state) {
     if (!this._root || !state) return;
+    // Sky 54 E2 (owner 12-02, his iPad, floor 4: "Floor latter is blocking, can be removed on Floor 4"): on a touch screen the rail is not shown on floor 4,
+    // always (the Mac's sleeps there anyway); it shows again on floors 1-3 and 5, so a ride down from 4 brings it back.
+    this._glassTop = state.floor === RAIL_TOP_RUNG && GestureHints.isGlass();
+    this._syncOut();
     for (let i = 0; i < this._notches.length; i++) {
       const n = this._notches[i];
       if (!n) continue;
@@ -411,7 +427,7 @@ export class RailIndicator {
         n._pct = fillPct;
       }
       // The floor 4 <-> 5 rung takes the pointer (write-on-change); every other rung stays pass-through.
-      const clickable = !this._suppressed && !!this._onNotchClick && RailIndicator.notchClickable(state, i + 1);
+      const clickable = !this._out && !!this._onNotchClick && RailIndicator.notchClickable(state, i + 1);
       if (n._clickable !== clickable) {
         n._clickable = clickable;
         n.el.style.pointerEvents = clickable ? 'auto' : 'none';
@@ -470,7 +486,7 @@ export class RailIndicator {
    * @param {number} now - caller clock (the chrome reads it)
    */
   _applyPhase(now) {
-    if (!this._edgeChrome || !this._root || this._suppressed) return;
+    if (!this._edgeChrome || !this._root || this._out) return;
     let ph = this._edgeChrome.phase('rail', now);
     // On glass the rail is the only thing that says which floor you are on (floors 1-2 have no caption), and an edge
     // tap to wake it is not discoverable: once revealed (the mission-1 quiet state is its own CSS attribute) it never

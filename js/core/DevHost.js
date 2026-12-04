@@ -59,6 +59,17 @@ export function devStartBoss(loc = globalThis.location) {
 }
 
 /**
+ * `?trip=1` (dev host only; Sky 54 lane B): a NEW game reaches the boundary after training mission 3 with "Where next?" open, through
+ * `installDevStart` with its `openWhereNext` dep, so the floor 3 route map can be played without 15 catches. False for any other value
+ * or a public host.
+ * @param {{protocol?:string, hostname?:string, search?:string}|null|undefined} [loc]
+ * @returns {boolean}
+ */
+export function devStartTrip(loc = globalThis.location) {
+  return new URLSearchParams(devSearch(loc)).get('trip') === '1';
+}
+
+/**
  * The floor 4 glare balance, variant b (owner 2026-11-22, DECISIONS §88: the Sun's glare, the ocean glint, the limb haze and the
  * atmosphere limb took attention from the dots; his pick "Use the softer look"): the game's look everywhere, so true by default and on
  * the public site. `?glare=0` on a dev host gives the old look. SunLight, Earth and RealSkyLayer each read it; it applies on floor 4 and up.
@@ -85,9 +96,12 @@ export function devGlareB(loc = globalThis.location) {
  * @param {number} deps.mission 2 or 3 @param {number} deps.debrisPerMission `Constants.MISSIONS.DEBRIS_PER_MISSION`
  * @param {string} [deps.orbitalView] the state name that ends a new game's start (default 'ORBITAL_VIEW')
  * @param {{set:(fn:Function, ms:number)=>*, clear:(h:*)=>void}|null} [deps.timers] real-time timers (default setTimeout/clearTimeout; tests pass fakes)
+ * @param {(()=>*)|null} [deps.openWhereNext] `?trip=1` (Sky 54 lane B): the jump opens the "Where next?" list instead of firing the mission
+ *   boundary: `mission` is 4 (the catches of a finished mission 3), and `openWhereNext()` (main.js: `gameFlowManager.openWhereNextNow()`) is called
+ *   in place of `scoringSystem.checkMissionTransition()`; the pick then starts mission 4 through its own `checkMissionTransition`
  * @returns {() => void} undo (removes the listeners, cancels a pending jump)
  */
-export function installDevStart({ eventBus, Events, gameState, scoringSystem, onboardingDirector = null, mission, debrisPerMission, orbitalView = 'ORBITAL_VIEW', timers = null }) {
+export function installDevStart({ eventBus, Events, gameState, scoringSystem, onboardingDirector = null, mission, debrisPerMission, orbitalView = 'ORBITAL_VIEW', timers = null, openWhereNext = null }) {
   const skip = (on) => { if (onboardingDirector && typeof onboardingDirector.setDevSkip === 'function') onboardingDirector.setDevSkip(on); };
   const setT = timers?.set ?? ((fn, ms) => setTimeout(fn, ms));
   const clearT = timers?.clear ?? ((h) => clearTimeout(h));
@@ -104,7 +118,8 @@ export function installDevStart({ eventBus, Events, gameState, scoringSystem, on
     if (!waiting) return;
     cancel();
     gameState.debrisCleared = (mission - 1) * debrisPerMission;
-    scoringSystem.checkMissionTransition();
+    if (typeof openWhereNext === 'function') openWhereNext();
+    else scoringSystem.checkMissionTransition();
   };
   // The dev skip belongs to the dev-start NEW game only: it is set when that game begins (MENU_START, before the director's own
   // orbit-view start) and cleared when a saved game continues, so a Continue in the same session plays the tutorial as saved.

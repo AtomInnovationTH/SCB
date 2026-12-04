@@ -151,22 +151,22 @@ export const GLASS_TOUCH_WORD_SKILLS = Object.freeze(['nav_target', 'nav_zoom', 
 /**
  * Whole-phrase rows, exact source text → the touch wording ("words must be true": no keys on glass). Applied by
  * `speak` AND `chipPhrase` (comms, ticker, cards agree) BEFORE their token rules. Each `to` names only a control that
- * exists on glass: FLY THERE / WIDE SCAN / DE-SPIN, the DAUGHTERS list row, the chips of CHIP_LABELS, READ MORE,
+ * exists on glass: the FLY TO button / WIDE SCAN / DE-SPIN, the DAUGHTERS list row, the chips of CHIP_LABELS, READ MORE,
  * LET GO, ORB, RADIATORS (floor 1). A sentence whose control has no touch form (the launch-speed dial, throttle, power
  * bus keys) is left out instead of naming a key. test-NoKeysOnGlass.js sweeps every source through the real path, so a
  * source edit that breaks a row's `from` text fails there.
  * @type {ReadonlyArray<readonly [string,string]>}
  */
 const GLASS_LINES = Object.freeze([
-  // travel: pinch out to the map, FLY THERE (the Space verb on floor 4)
-  ['Scroll out to LEO and press Space to fly to the next cluster.', 'Pinch out to LEO, then tap FLY THERE to fly to the next cluster.'],
-  ['Zoom out to LEO. The best cluster is picked for you; click another to change it, then press Space to fly the transfer.', 'Pinch out to LEO. The best cluster is picked for you; tap another to change it, then tap FLY THERE to fly the transfer.'],
-  ['Zoom out to LEO (Esc), pick a cluster, press Space to fly to it.', 'Pinch out to LEO, pick a cluster, tap FLY THERE to fly to it.'],
-  ['At LEO pick this cluster and press Space to fly there. Then target (T), autopilot (A), and net it piece by piece', 'At LEO pick this cluster and tap FLY THERE. Then tap a piece to target it, tap AUTOPILOT, and net it piece by piece'],
-  ['At LEO pick the cluster and press Space, then clear it with Target (T) and Autopilot (A).', 'At LEO pick the cluster and tap FLY THERE, then clear it: tap a piece to target it and tap AUTOPILOT.'],
-  // ch11_hohmann (READ THE WINDOW): the pane is on the floor-4 view (LEO); the Space verb is FLY THERE
-  ['when the timing does not matter. Press Space to fly there.', 'when the timing does not matter. Tap FLY THERE.'],
-  ['or says LAUNCH ANYTIME. Press Space to fly there.', 'or says LAUNCH ANYTIME. Tap FLY THERE.'],
+  // travel: pinch out to the map, then the FLY TO button (the Space verb on floor 4; it reads "FLY TO 525 KM" or "FLY TO SATELLITE", Sky 54, §128 row 5)
+  ['Scroll out to LEO and press Space to fly to the next cluster.', 'Pinch out to LEO, then tap the FLY TO button to fly to the next cluster.'],
+  ['Zoom out to LEO. The best cluster is picked for you; click another to change it, then press Space to fly the transfer.', 'Pinch out to LEO. The best cluster is picked for you; tap another to change it, then tap the FLY TO button to fly the transfer.'],
+  ['Zoom out to LEO (Esc), pick a cluster, press Space to fly to it.', 'Pinch out to LEO, pick a cluster, tap the FLY TO button to fly to it.'],
+  ['At LEO pick this cluster and press Space to fly there. Then target (T), autopilot (A), and net it piece by piece', 'At LEO pick this cluster and tap the FLY TO button. Then tap a piece to target it, tap AUTOPILOT, and net it piece by piece'],
+  ['At LEO pick the cluster and press Space, then clear it with Target (T) and Autopilot (A).', 'At LEO pick the cluster and tap the FLY TO button, then clear it: tap a piece to target it and tap AUTOPILOT.'],
+  // ch11_hohmann (READ THE WINDOW): the pane is on the floor-4 view (LEO); the Space verb is the FLY TO button
+  ['when the timing does not matter. Press Space to fly there.', 'when the timing does not matter. Tap the FLY TO button.'],
+  ['or says LAUNCH ANYTIME. Press Space to fly there.', 'or says LAUNCH ANYTIME. Tap the FLY TO button.'],
   // daughters: a tap on her row in DAUGHTERS sends her number
   ['Press 1-4 to pilot a daughter directly; D launches one if none is out.', "Tap a daughter's row in DAUGHTERS to pilot her directly; hold the target for DAUGHTER if none is out."],
   ['Press 1-4 while a daughter is deployed to fly her yourself.', 'Tap her row in DAUGHTERS while she is deployed to fly her yourself.'],

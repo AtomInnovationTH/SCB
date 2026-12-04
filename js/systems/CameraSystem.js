@@ -105,8 +105,58 @@ function coastStepS(prevMs, nowMs) {
  *    (`ladderTurnEarthDir(dir, { gentle: true })`: 3-6 s, sine in-out, at most 40°/s where it can, EarthTurn
  *    `earthReturnTurnS`; owner 2026-11-24 "more gentle, less jarring change back to default view"). Floor 5 never moves.
  * No return while a drawer is open, a ride runs, or the catch focus or reel view holds the camera.
+ * Floor 3 from `mapFromU` out (the route map, LADDER_MAP_VIEW): the floor's default is the side view along her orbit normal
+ * (`ladderHomeLocal`), so the glide above ends there at that distance; `_stepLadderHomeEase` also eases an undragged view there.
  */
 export const LADDER_VIEW_RETURN = Object.freeze({ IDLE_S: 4.0, IDLE_S_F4: 60.0, GLIDE_S: 2.0 });
+
+/**
+ * Floor 3's route-map view (Sky 54, §128 row 1; the plan's lane D). From `mapFromU` out the field arcs and routes lie in her
+ * orbit plane (Earth-centred), which the chase-behind home view looks along edge-on: they would draw as one line. So from
+ * `mapFromU` the home direction turns to her orbit normal, up her radial, and the arcs read as true curves with Earth's limb
+ * below. One time constant: the live pose eases to the home direction in about 1 s (the pose is 98 % there after
+ * 4 x HOME_EASE_TAU_S) while no drag, glide, ride or drawer owns the view. Below `mapFromU` today's home is unchanged.
+ */
+export const LADDER_MAP_VIEW = Object.freeze({
+  /** Where the route map shows when FloorContract floor 3 has no `mapFromU` (200 km, 2 u). */
+  MAP_FROM_U_DEFAULT: 2,
+  /** The blend from the chase home to the side view spans `mapFromU` .. `mapFromU` x this. */
+  BLEND_SPAN: 1.5,
+  /** Exponential time constant of the live pose's ease to the home direction (s). */
+  HOME_EASE_TAU_S: 0.25,
+  /** The sun's component along her orbit normal must pass this (either way) before the side is re-chosen. */
+  SIDE_HYSTERESIS: 0.1,
+});
+
+/** Distance from her ship (u) from which floor 3 shows the route map: the contract's `mapFromU`, else 2 u. */
+export function ladderMapFromU() {
+  const cam = FloorContract.byId(3).camera;
+  return (cam && Number.isFinite(cam.mapFromU) && cam.mapFromU > 0) ? cam.mapFromU : LADDER_MAP_VIEW.MAP_FROM_U_DEFAULT;
+}
+
+/**
+ * The home view direction on a ship-anchored floor, as local (r, t, n) coefficients in her orbital frame (pure).
+ * Floors 1-2, and floor 3 nearer than `mapFromU`: the chase-behind pose `chaseLocal` (today's home, unchanged). Floor 3 from
+ * `mapFromU` to `BLEND_SPAN` x `mapFromU`: turns along the great circle (smoothstep of the distance) to the side view, her
+ * orbit normal (n = `side`, +1 or -1); farther out: exactly the normal. The up stays her radial, so the horizon never rolls.
+ * `chaseLocal` has n = 0 (the chase pose sits in her orbit plane), so the blend is a unit vector.
+ * @param {number|null} floor engaged floor id
+ * @param {number} distU camera distance from her ship (u)
+ * @param {THREE.Vector3} chaseLocal the chase-behind local pose (unit, n = 0)
+ * @param {number} [side=1] +1 or -1: which side of her orbit plane the camera sits on
+ * @param {THREE.Vector3} [out] written and returned
+ * @param {number} [mapFromU] override of the contract's `mapFromU`
+ * @returns {THREE.Vector3}
+ */
+export function ladderHomeLocal(floor, distU, chaseLocal, side = 1, out = new THREE.Vector3(), mapFromU = ladderMapFromU()) {
+  out.copy(chaseLocal);
+  if (floor !== 3 || !(distU > mapFromU)) return out;
+  const w = smoothstep01(clamp01((distU - mapFromU) / ((LADDER_MAP_VIEW.BLEND_SPAN - 1) * mapFromU)));
+  const a = w * Math.PI / 2;
+  out.multiplyScalar(Math.cos(a));
+  out.z += (side < 0 ? -1 : 1) * Math.sin(a);
+  return out.normalize();
+}
 
 /** Window events that count as player activity for the floor-4 view-return wait (the wheel goes through WheelRouter, touch through TouchControls). */
 const ACTIVITY_WINDOW_EVENTS = Object.freeze(['wheel', 'touchstart', 'touchmove', 'touchend', 'touchcancel']);
@@ -644,6 +694,7 @@ export class CameraSystem {
     // (Constants.LADDER.ENABLED + gameplay); untouched when the flag is off, so shipped views stay byte-identical.
     this._ladderUpdateSeq = 0;   // drawn-frame counter (ladderDragNudge coalescing)
     this._ladderUpdateWallMs = null;   // wall clock of the last ladder update (stale-nudge guard)
+    this._ladderSunDirFn = null;       // () => unit Sun direction (world) | null: which side of her orbit plane floor 3's map view takes (setLadderSunDirSource)
     this._ladderGrabMs = -Infinity;    // wall clock of the globe's last grab-drag (ladderGrabMs; city names)
     this._wallNowMs = () => ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now());
     this._ladderCam = {
@@ -709,6 +760,20 @@ export class CameraSystem {
       local: new THREE.Vector3(0, 1, 0),   // (r, t, n): x along R, y along T, z along N
       localSeeded: false,                  // false ⇒ project the world dir on the next ship-anchored frame
       floor: null,                         // engaged frame's floor id (drag-memory key)
+      // Floor 3's map view (LADDER_MAP_VIEW): the side of her orbit plane the camera takes (+1 / -1 along N; latched with a
+      // hysteresis on the Sun's side), and whether the per-frame ease to the home direction owns the pose (set once the
+      // distance reaches the map, cleared when the view is back at the chase home).
+      mapSide: 1,
+      homeEase: false,
+      // A ship-to-ship ride that leaves the eased map view turns the live pose to the destination's home direction over the
+      // ride (ladderStartRide), so the pose lands home and the ease has nothing left to swing.
+      rideAim: false,
+      _aimFrom: new THREE.Vector3(),
+      _aimTo: new THREE.Vector3(),
+      _homeChase: new THREE.Vector3(),
+      _homeTarget: new THREE.Vector3(),
+      _homeAxis: new THREE.Vector3(),
+      _homeQuat: new THREE.Quaternion(),
       dragMemory: {},                      // floor → Vector3 local pose last dragged there (per-floor framing memory)
       // The view returns to the floor's default after a pause (LADDER_VIEW_RETURN; _stepLadderViewReturn).
       viewReturn: {
@@ -3626,6 +3691,8 @@ export class CameraSystem {
     // (update() owns the live velDir), so the pose at engage is exactly the current one; the frame only starts
     // co-rotating afterwards. Per-floor drag memory deliberately survives.
     lc.localSeeded = false;
+    lc.homeEase = false;
+    lc.rideAim = false;
     lc.rideDirSlerp = false;
     lc.floor = (frame.floor != null) ? frame.floor : null;
     lc.leveling = false;
@@ -3865,8 +3932,9 @@ export class CameraSystem {
   }
 
   // VIEW RETURN (see LADDER_VIEW_RETURN; owner 2026-10-25): after the last view input, once the drag's coast has
-  // stopped, the view waits IDLE_S, then glides home. One state block (lc.viewReturn), one writer of the pose (this
-  // step, after the drag block and before the direction is rebuilt from lc.local).
+  // stopped, the view waits IDLE_S, then glides home. One state block (lc.viewReturn); this step and
+  // `_stepLadderHomeEase` (floor 3's map view) both write the live pose, never in the same frame (the ease stands down while
+  // a glide runs), and a ride aims it itself (`rideAim`); all after the drag block and before the direction is rebuilt from lc.local.
 
   /** @private Forget any owed return, glide and wait (engage / disengage). `dragMemory` is kept. */
   _resetLadderViewReturn() {
@@ -3946,6 +4014,98 @@ export class CameraSystem {
     this._beginLadderViewReturnGlide();
   }
 
+  /**
+   * @private The home view direction for the engaged floor at the current distance, written into `out` (local r, t, n):
+   * the chase-behind pose, except floor 3 from `mapFromU` out (`ladderHomeLocal`, the route map's side view).
+   */
+  _ladderHomeLocalNow(out) {
+    const lc = this._ladderCam;
+    const chase = this._ladderChaseLocal(lc._homeChase);
+    return ladderHomeLocal(lc.floor, lc.curDistU, chase, lc.mapSide, out);
+  }
+
+  /**
+   * Which side of her orbit plane the map camera sits on: the side facing the Sun (the arcs and her ship are lit), +N when
+   * no Sun source is wired. Latched: it changes only when the Sun's component along N passes SIDE_HYSTERESIS the other way.
+   * @param {THREE.Vector3} [sunDir] the unit Sun direction (world); default: the wired source's
+   */
+  ladderUpdateMapSide(sunDir) {
+    const lc = this._ladderCam;
+    const s = sunDir || (this._ladderSunDirFn ? this._ladderSunDirFn() : null);
+    if (!s) return lc.mapSide;
+    const n = s.x * lc._N.x + s.y * lc._N.y + s.z * lc._N.z;
+    if (n > LADDER_MAP_VIEW.SIDE_HYSTERESIS) lc.mapSide = 1;
+    else if (n < -LADDER_MAP_VIEW.SIDE_HYSTERESIS) lc.mapSide = -1;
+    return lc.mapSide;
+  }
+
+  /** Wire the Sun direction (a function returning a unit world vector, or null) that picks floor 3's map-view side. */
+  setLadderSunDirSource(fn) {
+    this._ladderSunDirFn = (typeof fn === 'function') ? fn : null;
+  }
+
+  /**
+   * @private One frame of floor 3's home easing (ship anchor, after `_stepLadderViewReturn`). From `mapFromU` out the live
+   * pose `lc.local` eases to the home direction for the current distance (the side view), and back to the chase home when
+   * the camera comes in again: exponential, about 1 s to settle (HOME_EASE_TAU_S). It runs only while nothing else owns the
+   * pose: no drag (a drag wins; the 4 s idle glide then brings the view home), no owed return or running glide, no ride,
+   * drawer, framing turn or catch focus. Below `mapFromU` it stays off until the map view was entered, so today's floors
+   * 1-3 poses are untouched. Reduced motion cuts instead of easing.
+   * @param {number} coastStep real seconds of this frame
+   */
+  _stepLadderHomeEase(coastStep) {
+    const lc = this._ladderCam;
+    const atMap = lc.floor === 3 && lc.curDistU > ladderMapFromU();
+    if (atMap) {
+      this.ladderUpdateMapSide();
+      lc.homeEase = true;
+    }
+    if (!lc.homeEase) return;
+    const vr = lc.viewReturn;
+    const dg = lc.drag;
+    const cf = this._catchFocus;
+    if (vr.dirty || vr.glide || lc.riding || lc.leveling || lc.paneOpen || lc.earthTurn || (cf.active && !cf.takenOver)) return;
+    if (dg.isDragging || dg.touchHeld || dg.hasPend || dg.velocityTheta !== 0 || dg.velocityPhi !== 0) return;
+    const target = this._ladderHomeLocalNow(lc._homeTarget);
+    const cur = lc.local;
+    const ang = Math.acos(clamp(cur.dot(target), -1, 1));
+    if (ang < 1e-4 || this._prefersReducedMotion()) {
+      cur.copy(target);
+      if (!atMap) lc.homeEase = false;   // back at the chase home: today's pose rules again
+      return;
+    }
+    const k = 1 - Math.exp(-Math.min(coastStep, COAST_STEP_MAX_S) / LADDER_MAP_VIEW.HOME_EASE_TAU_S);
+    const axis = lc._homeAxis.crossVectors(cur, target);
+    if (axis.lengthSq() < 1e-12) axis.set(1, 0, 0);   // opposite sides of her plane: turn about her radial, never through the pole
+    lc._homeQuat.setFromAxisAngle(axis.normalize(), ang * k);
+    cur.applyQuaternion(lc._homeQuat).normalize();
+  }
+
+  /**
+   * @private One frame of a ship-to-ship ride that aims the live pose (`rideAim`, set in ladderStartRide): `lc.local` turns
+   * along the great circle from the pose at ride start to the destination's home direction on the ride's ease. On the
+   * last frame it is exactly the home direction and the per-frame ease is off unless the destination is the map view itself.
+   * @param {number} ease the ride's eased progress 0..1
+   * @param {boolean} done true on the ride's last frame
+   */
+  _stepLadderRideAim(ease, done) {
+    const lc = this._ladderCam;
+    const from = lc._aimFrom;
+    const to = lc._aimTo;
+    if (done) {
+      lc.local.copy(to);
+      lc.rideAim = false;
+      lc.homeEase = lc.floor === 3 && lc.rideToDistU > ladderMapFromU();
+      return;
+    }
+    const a = Math.acos(clamp(from.dot(to), -1, 1));
+    if (a < 1e-9) { lc.local.copy(to); return; }
+    const axis = lc._homeAxis.crossVectors(from, to);
+    if (axis.lengthSq() < 1e-12) axis.set(1, 0, 0);   // opposite sides of her plane: turn about her radial, never through the pole
+    lc._homeQuat.setFromAxisAngle(axis.normalize(), a * ease);
+    lc.local.copy(from).applyQuaternion(lc._homeQuat).normalize();
+  }
+
   /** @private The view is home (or a glide ended): nothing owed, and a ride back to this floor lands on the default. */
   _finishLadderViewReturn() {
     const lc = this._ladderCam;
@@ -3965,7 +4125,7 @@ export class CameraSystem {
     const lc = this._ladderCam;
     const vr = lc.viewReturn;
     const from = vr.from.copy(lc.local).normalize();
-    const to = this._ladderChaseLocal(vr.to);
+    const to = this._ladderHomeLocalNow(vr.to);
     if (Math.acos(Math.max(-1, Math.min(1, from.dot(to)))) < 1e-6) { this._finishLadderViewReturn(); return; }
     if (this._prefersReducedMotion()) { lc.local.copy(to); this._finishLadderViewReturn(); return; }
     const poleDist = (x) => Math.acos(Math.min(1, Math.abs(x)));      // the pole is local x (lc._localUp)
@@ -3997,7 +4157,7 @@ export class CameraSystem {
     g.t += step;
     const u = Math.min(1, g.t / LADDER_VIEW_RETURN.GLIDE_S);
     if (u >= 1) {
-      this._ladderChaseLocal(lc.local);
+      lc.local.copy(vr.to);              // the home direction the glide began toward (exact)
       this._finishLadderViewReturn();
       return;
     }
@@ -4102,6 +4262,17 @@ export class CameraSystem {
       }
     } else {
       lc.rideDirSlerp = false;
+    }
+    // Leaving floor 3's eased map view ship-to-ship (a jump to floor 2 or 1, a very fast scroll in): the live pose is the
+    // side view, and the ease would swing it to the chase pose for about 1 s after landing. Aim the ride at the
+    // destination's home direction for the destination distance instead; it lands there and the ease ends with it.
+    // Only while the ease owns the pose (`homeEase`): a pose she dragged below `mapFromU` rides on as before.
+    lc.rideAim = false;
+    if (lc.homeEase && lc.localSeeded && lc.rideAnchorFrom === 'ship' && opts.anchor === 'ship') {
+      lc._aimFrom.copy(lc.local).normalize();
+      const chase = this._ladderChaseLocal(lc._homeChase);
+      ladderHomeLocal(opts.floor != null ? opts.floor : null, opts.distU, chase, lc.mapSide, lc._aimTo);
+      lc.rideAim = true;
     }
     lc.rideFloorFrom = lc.floor;
     lc.floor = (opts.floor != null) ? opts.floor : null;
@@ -4470,9 +4641,14 @@ export class CameraSystem {
     return row.camera.near / Constants.SCENE_UNITS_PER_METER;
   }
 
-  /** The farthest his zoom may take the camera from her: floor 3's free zone outer edge (floors 4-5 never follow her). Scene units. @private */
+  /**
+   * The farthest his zoom may take the camera from her: floor 3's `camera.focusOuterU`, the free zone's top before the route-map
+   * range of 2026-12-02 (0.41 u; the free zone itself now goes on to 20 u, but the daughter focus does not follow it). Floors 4-5 never follow her.
+   * Scene units. @private
+   */
   _focusZoomOuterU() {
     const row = FloorContract.byId(3);
+    if (Number.isFinite(row.camera.focusOuterU)) return row.camera.focusOuterU;
     const [lo, hi] = row.camera.rangeLog10;
     return Math.pow(10, lo + (1 - FloorContract.LADDER_GEOMETRY.WALL_ZONE_FRAC) * (hi - lo));
   }
@@ -5352,6 +5528,7 @@ export class CameraSystem {
         lc.riding = false;
       }
       ease = cubicInOut(lc.rideT);
+      if (lc.rideAim) this._stepLadderRideAim(ease, !lc.riding);
       lc.curDistU = lerp(lc.rideFromDistU, lc.rideToDistU, ease);
       const fov = lerp(lc.rideFromFov, lc.rideToFov, ease);
       this._baseFov = fov;
@@ -5400,6 +5577,7 @@ export class CameraSystem {
     }
 
     this._stepLadderViewReturn(coastStep, shipAnchored);
+    if (shipAnchored) this._stepLadderHomeEase(coastStep);
 
     // The turn to the focused field. Only on an Earth anchor (`dir` is the inertial view direction there) and never
     // while a ride runs (a ride owns the camera; ladderStartRide cancels a running turn, this also keeps one stored

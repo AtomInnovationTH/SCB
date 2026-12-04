@@ -24,9 +24,18 @@
  */
 
 import { Constants } from '../core/Constants.js';
+import { FloorContract } from '../core/FloorContract.js';
 import { VisualLaw } from '../core/VisualLaw.js';
 import { mono } from '../core/Typeface.js';
 import { ProxOverlay } from './ProxOverlay.js';
+
+/** The floor that has the route map (DECISIONS §128): from `camera.mapFromU` out the bubble is hidden (its 1.6 km is under a pixel at 2,000 km). */
+const MAP_FLOOR = 3;
+const mapFromU = () => {
+  const row = FloorContract.byId(MAP_FLOOR);
+  const v = row && row.camera ? row.camera.mapFromU : undefined;
+  return Number.isFinite(v) ? v : 2;
+};
 
 /** The floors that draw the bubble (FloorContract ids: 2 CATCH, 3 DEBRIS). Hidden on 1, 4, 5. */
 export const REACH_BUBBLE_FLOORS = Object.freeze([2, 3]);
@@ -131,15 +140,32 @@ export class DaughterReachBubble {
   }
 
   /**
+   * Is the camera on the route map's side of floor 3 (from `mapFromU` out, from her ship)? Then the bubble is hidden.
+   * @private
+   */
+  _onMap(frame) {
+    if (this._getFloor() !== MAP_FLOOR) return false;
+    const c = frame.camPos, s = frame.shipPos;
+    if (!c || !s) return false;
+    return Math.hypot(c.x - s.x, c.y - s.y, c.z - s.z) >= mapFromU();
+  }
+
+  /**
    * One frame: decide, project and (when a canvas exists) paint.
    * @param {object} frame
    * @param {{x,y,z}} frame.shipPos the mother (the tether's anchor), scene units
    * @param {{x,y,z}|null} [frame.shipVel] her velocity (orients the first circle like the density shells)
    * @param {(p:{x,y,z}) => {x,y,visible}} frame.project world -> screen
+   * @param {{x,y,z}|null} [frame.camPos] the camera's place: on floor 3 at `camera.mapFromU` or farther from her ship the bubble is hidden
    * @returns {{visible:boolean, radiusM?:number, radiusU?:number, label?:string, circles?:Array, tag?:{x,y}}}
    */
   update(frame = {}) {
     const st = frame.shipPos ? this.state() : null;
+    if (st && this._onMap(frame)) {
+      this._last = { visible: false, onMap: true };
+      this._hide();
+      return this._last;
+    }
     if (!st) {
       this._last = { visible: false };
       this._hide();

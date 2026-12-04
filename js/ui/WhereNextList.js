@@ -10,7 +10,7 @@
  * Input (only while open; nothing pending = every floor-4 key and button as before):
  *   - tap / click a row focuses it; tapping the focused row picks it; a row that cannot be picked ignores taps
  *   - `focusStep(+1 / -1)` (Tab / Shift+Tab, routed by LadderController) moves focus over the rows that can be picked
- *   - `pickFocused()` (Space, routed by LadderController `_dispatchVerb`; the FLY THERE chip's tap is the same Space)
+ *   - `pickFocused()` (Space, routed by LadderController `_dispatchVerb`; the pick chip's tap is the same Space)
  * Rows are plain <div>s: no <button>, no tabindex, so one Space press cannot also click a focused row.
  *
  * The rows are rebuilt each time the panel opens or is shown again, and about once a second while open; focus stays on
@@ -34,7 +34,7 @@ export const ROW_PX_GLASS = 44;
 export const ROW_PX_DESKTOP = 28;
 export const REFRESH_MS = 1000;
 /**
- * Where it sits: bottom centre, its lower edge BOTTOM_PX above the screen's bottom - clear of the FLY THERE chip (132 px
+ * Where it sits: bottom centre, its lower edge BOTTOM_PX above the screen's bottom - clear of the "FLY TO ..." chip (132 px
  * up, 48 px high, centred: its top is 180; lifted from 88 and the list from 164 by Sky 31 when the page dots moved up over the timeline strip), the transfer readout (bottom left, 400 px wide, to 863 px of a 1024 px screen) and the floor
  * rail (right). The top centre is the vitals, comms, score, pause and next-pane strip (measured at 1366x1024: 0-262 px
  * down).
@@ -54,6 +54,20 @@ export const HINT_DESKTOP = 'Tab: next row \u00b7 Space: go';
 export const HINT_GLASS = 'Tap a row, tap it again to go';
 /** The tag on the row the game suggests (row 1; it has the focus when the list opens, so one tap or Space goes). */
 export const BEST_TAG = 'BEST';
+
+/**
+ * The iPad pick chip names its place (Sky 54, DECISIONS §128 row 5; the owner 12-02: "how will user know what 'THERE'
+ * means?"): 'FLY TO 525 KM' for a field at that height; 'FLY TO FIELD' when no height is known.
+ * Used by `chipLabel` below and by StarlinkCascadeBoss for the chips of its rows that fly to a height. Not by TouchVerbButton: a
+ * cluster focused with the list closed reads 'FLY TO PIECES' there (the tap flies to the pieces around her, not to a height).
+ * @param {number} [altKm]
+ * @returns {string}
+ */
+export function flyToHeightLabel(altKm) {
+  return Number.isFinite(altKm) && altKm > 0 ? `FLY TO ${Math.round(altKm)} KM` : 'FLY TO FIELD';
+}
+/** A boss row that carries no word of its own: a plain "GO" (never an unnamed "there"). */
+const BOSS_FALLBACK_CHIP = 'GO';
 
 /** The focused row's colour; the height scale's chips on the map read it from here, so the highlight is the same blue. */
 export const FOCUS_COLOR = VisualLaw.COLORS.SELECTION;
@@ -80,7 +94,7 @@ export class WhereNextList {
    * @param {function} deps.onPick          (id) => boolean: the pick (GameFlowManager.pickWhereNext)
    * @param {function} [deps.glass]         () => true on a touch screen (44 px rows, tap wording)
    * @param {function} [deps.isInputBlocked] () => true when the game would swallow a Space (paused, not gameplay, codex / help / old
-   *                                        map open, a ceremony): taps do nothing then, as the FLY THERE chip and Space do
+   *                                        map open, a ceremony): taps do nothing then, as the pick chip and Space do
    * @param {function} [deps.onFocus]       (id) => void: the focus moved to row `id` (null = none); the map's height scale
    *                                        (ui/HeightScale.js) keeps its highlighted chip in step with it
    * @param {function} [deps.getRoutes]     (sortBy) => {routes: [{text, numbers, line, firstRowId}], approximate, sortBy, owed}|null: the
@@ -181,15 +195,20 @@ export class WhereNextList {
   rowData() { return this._model.rows.map((r) => ({ ...r })); }
   focusedId() { return this._focusId; }
   focusedRow() { return this._model.rows.find((r) => r.id === this._focusId) || null; }
-  /** What the FLY THERE chip should say while a pick can be made: 'STAY' on the Stay row, 'CALL' on the call row, 'PUSH' on a
-   *  push-down row, 'WAIT' on the wait row (route-1101 lane S2: wait for the station to line up), 'FLY THERE' on a field row, else null. */
+  /** What the pick chip should say while a pick can be made: 'STAY' on the Stay row, 'CALL' on the call row, 'PUSH' on a
+   *  push-down row, 'WAIT' on the wait row (route-1101 lane S2: wait for the station to line up), 'FLY TO 525 KM' on a field row,
+   *  'FLY TO SATELLITE' on a satellite row (Sky 54, DECISIONS §128 row 5: the chip names its place), else null. */
   chipLabel() {
     if (!this.isOpen()) return null;
     const r = this.focusedRow();
     if (!r || !r.selectable) return null;
     if (r.kind === 'wait') return 'WAIT';
-    if (r.kind === 'boss') return typeof r.chip === 'string' && r.chip ? r.chip : 'FLY THERE';       // a boss's row (plan route-1130 lane B): its own word, else FLY THERE
-    return r.kind === 'stay' ? 'STAY' : (r.kind === 'call' ? 'CALL' : (r.kind === 'push' ? 'PUSH' : 'FLY THERE'));
+    if (r.kind === 'boss') return typeof r.chip === 'string' && r.chip ? r.chip : BOSS_FALLBACK_CHIP;       // a boss's row (plan route-1130 lane B): its own word, else "GO"
+    if (r.kind === 'stay') return 'STAY';
+    if (r.kind === 'call') return 'CALL';
+    if (r.kind === 'push') return 'PUSH';
+    if (r.kind === 'satellite') return 'FLY TO SATELLITE';
+    return flyToHeightLabel(r.altKm);
   }
 
   /** Rebuild the rows from the registry. `preFocus`: take the rebuild's pre-focus instead of keeping the focus. */
@@ -360,6 +379,9 @@ export class WhereNextList {
       borderRadius: '4px', background: 'rgba(0,16,32,0.93)', color: VisualLaw.COLORS.INFO,
       fontFamily: 'var(--font-mono)', fontSize: '0.8rem', letterSpacing: '0.04em', zIndex: '34',
       pointerEvents: 'auto', display: 'none', maxHeight: MAX_HEIGHT_CSS, overflowY: 'auto', overscrollBehavior: 'contain',
+      // a finger may scroll the rows, never pinch: a pinch starting on the list zoomed the whole page 5x and left it there, so later
+      // pinches missed the game (Sky 55, iPad-size touch probe in Chromium; only the game canvas had touch-action none)
+      touchAction: 'pan-y',
     });
     const stop = (e) => { if (e && typeof e.stopPropagation === 'function') e.stopPropagation(); };
     for (const t of STOPPED_EVENTS) root.addEventListener(t, stop);

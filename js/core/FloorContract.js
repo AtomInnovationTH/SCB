@@ -43,6 +43,27 @@ const f4Z01 = (u) => Math.log10(u / F4_MIN_U) / Math.log10(F4_TOP_U / F4_MIN_U);
 const F4_ARRIVE_BELOW_U = F4_MIN_U * Math.pow(F4_PREV_TOP_U / F4_MIN_U, 0.152);
 const F4_ARRIVE_ABOVE_U = F4_MIN_U * Math.pow(F4_PREV_TOP_U / F4_MIN_U, 0.42);
 
+/**
+ * Floor 3's camera range (owner 2026-12-02, DECISIONS §128 row 1: floor 3 becomes her route map, "about 2,000 km (20 u) from her
+ * ship"). Same derivation as floor 4's: the free zone's top (z01 1 - WALL_ZONE_FRAC, the hard stop at the 3->4 crossing) is
+ * F3_STOP_U, so the range's top is 1e-3 * (20 / 1e-3)^(1/0.85) = 114.8 u. Until 2026-12-02 the range was 1e-3..1.2 u (free zone
+ * 0.41 u at the top); what that range fed is kept in scene units: per-notch zoom (`wheelStepScale`), the inner wall edge
+ * (`wallLoFrac`), both arrivals (`entryZ01`), the marker search radius (ProxNetFloor.TACTICAL_RANGE_U) and the daughter-focus
+ * zoom's outer limit (`focusOuterU`).
+ */
+const F3_MIN_U = 1e-3;
+const F3_STOP_U = 20;
+const F3_TOP_U = F3_MIN_U * Math.pow(F3_STOP_U / F3_MIN_U, 1 / (1 - WALL_ZONE_FRAC));
+/** The range before 2026-12-02 (1e-3..1.2 u): the u values `wheelStepScale`/`wallLoFrac`/`entryZ01`/`focusOuterU` keep. */
+const F3_OLD_TOP_U = 1.2;
+const F3_OLD_SPAN = Math.log10(F3_OLD_TOP_U / F3_MIN_U);
+const F3_NEW_SPAN = Math.log10(F3_TOP_U / F3_MIN_U);
+/** z01 on floor 3's range of the distance `u` (log10 interpolation, as ZoomLadder.z01FromDistance). */
+const f3Z01 = (u) => Math.log10(u / F3_MIN_U) / F3_NEW_SPAN;
+/** The old arrivals (z01 0.25 / 0.75 of the 1e-3..1.2 range) in u: 589 m from below, 20.4 km from above. */
+const F3_ARRIVE_BELOW_U = F3_MIN_U * Math.pow(F3_OLD_TOP_U / F3_MIN_U, 0.25);
+const F3_ARRIVE_ABOVE_U = F3_MIN_U * Math.pow(F3_OLD_TOP_U / F3_MIN_U, 0.75);
+
 export const FloorContract = {
   /** Shared ladder geometry (docs/ladder/01-numbers.md "ladder position model"). */
   LADDER_GEOMETRY: {
@@ -224,8 +245,17 @@ export const FloorContract = {
       id: 3,
       name: 'DEBRIS',        // player label; instrument name PROX NET
       anchor: 'ship',
-      // Bottom = 100 m: shares the COMMAND/PROX boundary (see F2).
-      camera: { distU: [1e-3, 1.2], rangeLog10: logRange(1e-3, 1.2), fov: 60, near: 3e-5, far: 500, upFrame: 'ship' },
+      // Bottom = 100 m: shares the COMMAND/PROX boundary (see F2). Top (2026-12-02, DECISIONS §128 row 1): range top 114.8 u so
+      // the free zone's top, the hard stop at the 3->4 crossing, is 20 u (2,000 km): the route map. `wheelStepScale` (old span 3.079
+      // decades / new span 5.060, 0.609) keeps every wheel notch as it was and `wallLoFrac` (0.15 of the old range, 0.0913 of the
+      // new) keeps the inner wall edge at 290 m. `mapFromU`: from this distance from her ship (200 km) on, the map shows.
+      // `focusOuterU` is the daughter-focus zoom's own outer limit, the old free zone's top (0.41 u). `entryZ01` keeps both arrivals.
+      camera: { distU: [F3_MIN_U, F3_TOP_U], rangeLog10: logRange(F3_MIN_U, F3_TOP_U), fov: 60, near: 3e-5, far: 500, upFrame: 'ship',
+        wheelStepScale: F3_OLD_SPAN / F3_NEW_SPAN, wallLoFrac: WALL_ZONE_FRAC * F3_OLD_SPAN / F3_NEW_SPAN,
+        mapFromU: 2, focusOuterU: F3_MIN_U * Math.pow(F3_OLD_TOP_U / F3_MIN_U, 1 - WALL_ZONE_FRAC) },
+      // Arrival z01 (overrides LADDER_GEOMETRY.ENTRY_Z01_*), derived from the arrivals of the old range in u: fromBelow 589 m
+      // (z01 0.152 now), fromAbove 20.4 km (z01 0.456 now), so the globe -> floor 3 ride still lands 20 km from her ship.
+      entryZ01: { fromBelow: f3Z01(F3_ARRIVE_BELOW_U), fromAbove: f3Z01(F3_ARRIVE_ABOVE_U) },
       humps: { inFirmness: 1.6 },
       timeCap: 4, // danger-capped: conjunction inside horizon ramps to 1x before the knock
       fidelity: { nearField: true, physicsMode: 'realtime', debrisMode: 'tactical' },

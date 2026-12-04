@@ -31,6 +31,7 @@ import { GameStates } from '../core/GameState.js';
 import { TimeAuthority } from './TimeAuthority.js';
 import { ThreatSet, awardElevatorMass, MissionOnset, extractDebrisId } from './_bossLifecycle.js';
 import { makeCloud, legsFrom, herState, serializeCloud, restoreCloud } from './StarlinkCloud.js';
+import { flyToHeightLabel } from '../ui/WhereNextList.js';   // the iPad pick chip's words ("FLY TO 550 KM"): one source with the list's own rows
 
 const DOT = '\u00b7';
 const ROW_PREFIX = 'x:';
@@ -431,7 +432,7 @@ export class StarlinkCascadeBoss {
       const breakWord = `break-up in ${daysWord(toBreak)}`;
       if (climb.atPoint) {
         push({
-          id: ID_WAIT, kind: 'boss', altKm: alt, pieces: 0, state: 'ok', selectable: toBreak > 0, gasKg: 0, days: toBreak,
+          id: ID_WAIT, kind: 'boss', chip: 'WAIT', altKm: alt, pieces: 0, state: 'ok', selectable: toBreak > 0, gasKg: 0, days: toBreak,
           text: `Wait ${daysWord(toBreak)} for the break-up`, shortText: `Wait ${daysWord(toBreak)} for the break-up`,
         }, { type: 'wait', days: toBreak, line: `Waiting at ${alt} km for the dead Starlink satellite to break up, about ${daysWord(toBreak)}.` });
       } else {
@@ -442,7 +443,7 @@ export class StarlinkCascadeBoss {
           : ok ? `${head} ${DOT} ${gasWord(climb.gasKg)} gas (${gasPct(climb.gasKg)} %) ${DOT} ${daysWord(climb.days)} to get there`
             : `${head} ${DOT} needs ${gasWord(climb.gasKg)} gas, ${gasWord(Math.max(0, climb.gasKg - ctx.gasAboardKg))} short`;
         push({
-          id: ID_POINT, kind: 'boss', altKm: alt, pieces: 0, state: ok ? 'ok' : (climb.ok ? 'short' : 'cannot'), selectable: ok, gasKg: climb.gasKg, days: climb.days,
+          id: ID_POINT, kind: 'boss', chip: flyToHeightLabel(alt), altKm: alt, pieces: 0, state: ok ? 'ok' : (climb.ok ? 'short' : 'cannot'), selectable: ok, gasKg: climb.gasKg, days: climb.days,
           noun: 'dead Starlink satellite', nounPlural: 'dead Starlink satellites',
           shortKg: Math.max(0, climb.gasKg - ctx.gasAboardKg),
           text, shortText: ok ? `Dead Starlink satellite ${DOT} ${breakWord} ${DOT} ${gasWord(climb.gasKg)} gas ${DOT} ${daysWord(climb.days)}` : text,
@@ -455,7 +456,7 @@ export class StarlinkCascadeBoss {
     if (ctx.owed && this._laidNear()) {
       const n = this._group.laid.filter((p) => !this._group.ids.cleared.has(p.id)).length;
       push({
-        id: ID_STAY, kind: 'boss', altKm: alt, pieces: n, state: 'stay', selectable: true, gasKg: 0, days: 0,
+        id: ID_STAY, kind: 'boss', chip: 'STAY', altKm: alt, pieces: n, state: 'stay', selectable: true, gasKg: 0, days: 0,
         text: `Stay here ${DOT} ${n} ${n === 1 ? 'piece' : 'pieces'} within 2 km`, shortText: `Stay with the ${n === 1 ? 'piece' : 'pieces'} here`,
       }, { type: 'stay' });
     }
@@ -492,14 +493,14 @@ export class StarlinkCascadeBoss {
       // F2: the trip's own words (a leg along the orbit is no "climb to 550 km")
       const line = `${climb.atPoint ? 'Flying along the orbit to' : `${ctx.herAltKm > alt ? 'Descending' : 'Climbing'} to ${alt} km, then along the orbit to`} a Starlink piece, ${ahead}.`;
       push({
-        id: `${ID_PIECE}${c.leg.targetIdx}`, kind: 'boss', altKm: alt, pieces: c.leg.groupIdx.length, state: 'ok', selectable: true,
+        id: `${ID_PIECE}${c.leg.targetIdx}`, kind: 'boss', chip: flyToHeightLabel(alt), altKm: alt, pieces: c.leg.groupIdx.length, state: 'ok', selectable: true,
         gasKg: c.gasKg, days: c.days, text: t.text, shortText: t.shortText, noun: 'Starlink piece', nounPlural: 'Starlink pieces',
       }, { type: 'trip', plan: c.plan, altKm: alt, leg: c.leg, days: c.days, line, arrivedLine: 'Arrived along the orbit.' });
     }
     if (chosen.length === 0 && firstShort) {
       const t = rowText(firstShort.leg, firstShort.days, firstShort.gasKg, ` ${DOT} needs ${gasWord(firstShort.gasKg)} gas, ${gasWord(Math.max(0, firstShort.gasKg - ctx.gasAboardKg))} short`);
       push({
-        id: `${ID_PIECE}${firstShort.leg.targetIdx}`, kind: 'boss', altKm: alt, pieces: firstShort.leg.groupIdx.length, state: 'short', selectable: false,
+        id: `${ID_PIECE}${firstShort.leg.targetIdx}`, kind: 'boss', chip: flyToHeightLabel(alt), altKm: alt, pieces: firstShort.leg.groupIdx.length, state: 'short', selectable: false,
         gasKg: firstShort.gasKg, days: firstShort.days, text: t.text, shortText: t.text, noun: 'Starlink piece', nounPlural: 'Starlink pieces',
         outCount: shortN, shortKg: Math.max(0, firstShort.gasKg - ctx.gasAboardKg),
       }, null);
@@ -508,7 +509,7 @@ export class StarlinkCascadeBoss {
     if (chosen.length === 0 && climb.atPoint) {
       const left = Math.max(0, this._breakupDay + this._cloud.ringDays - day);
       push({
-        id: ID_WAIT, kind: 'boss', altKm: alt, pieces: 0, state: 'ok', selectable: left > 0, gasKg: 0, days: left,
+        id: ID_WAIT, kind: 'boss', chip: 'WAIT', altKm: alt, pieces: 0, state: 'ok', selectable: left > 0, gasKg: 0, days: left,
         text: `Wait ${daysWord(left)} for the cloud to close`, shortText: `Wait ${daysWord(left)} for the cloud to close`,
       }, { type: 'wait', days: left, line: `Waiting at ${alt} km for the cloud to close into a ring, about ${daysWord(left)}.` });
     }

@@ -725,10 +725,16 @@ export class LadderController {
     if (!row || row.anchor === 'earth') return false;
     const [lo, hi] = row.camera.rangeLog10;
     const step = (typeof this._ladder.wheelZ01Step === 'function') ? this._ladder.wheelZ01Step() : 0.04;
-    const r = cs.ladderCatchFocusZoom({ dir, mag, stepDecades: step * (hi - lo) });
+    // The ladder's own notch on this floor: z01 step x the floor's `wheelStepScale` (floor 3's range was lengthened on 2026-12-02 and
+    // keeps each notch's zoom ratio) x the range's span in decades.
+    const scale = Number.isFinite(row.camera.wheelStepScale) ? row.camera.wheelStepScale : 1;
+    const r = cs.ladderCatchFocusZoom({ dir, mag, stepDecades: step * scale * (hi - lo) });
     if (r === 'edge') {
       const f3 = FloorContract.byId(3);
-      const z01 = 1 - FloorContract.LADDER_GEOMETRY.WALL_ZONE_FRAC;
+      // The focus zoom ends at today's outer limit (`camera.focusOuterU`, 0.41 u), not at the new free zone's top (20 u).
+      const z01 = Number.isFinite(f3.camera.focusOuterU)
+        ? z01FromDistance(f3, f3.camera.focusOuterU)
+        : 1 - FloorContract.LADDER_GEOMETRY.WALL_ZONE_FRAC;
       this._dz.z = null; this._dz.ease = null;
       if (this._ladder.place({ tMs, floor: f3.id, z01 })) {
         if (st.floor !== f3.id) {

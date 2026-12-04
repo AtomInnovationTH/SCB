@@ -371,7 +371,7 @@ function stateKey(state, sortBy, maxStops) {
  * ([{id, altKm, kind, remaining}]); `satellites` ([{id, altKm, name}]); `held` ([{id, debrisId, piece, fieldId, fieldRow}]); `holdSlots`,
  * `holdRoomKg`; `jobPostings` (JobsBoard shape plus `kind`, `payCr`); `captureCreditsEarned`.
  * @param {object} state @param {{sortBy?: string, maxStops?: number, k?: number, force?: boolean}} [opts]
- * @returns {{routes: Array<{ids: string[], text: string, numbers: string, line: string, firstRowId: (string|null), totals: object, steps: object[], stops: object[]}>,
+ * @returns {{routes: Array<{ids: string[], text: string, numbers: string, line: string, firstRowId: (string|null), totals: object, steps: object[], stops: object[], legs: object[]}>,
  *   approximate: boolean, sortBy: string, owed: boolean, ms: number, nodes: number, cached: boolean}}
  */
 export function plan(state, opts = {}) {
@@ -390,7 +390,7 @@ export function plan(state, opts = {}) {
     const steps = r.steps.map((s) => (s.kind === 'catch' || s.kind === 'melt' ? { ...s, label: names.get(s.id) } : s));
     const text = stopsText(steps);
     const numbers = numbersText(r);
-    return { ids: r.ids, text, numbers, line: `${text} \u00b7 ${numbers}`, firstRowId: firstRowId(steps, heldList), totals: r.totals, steps, stops: r.stops };
+    return { ids: r.ids, text, numbers, line: `${text} \u00b7 ${numbers}`, firstRowId: firstRowId(steps, heldList), totals: r.totals, steps, stops: r.stops, legs: r.legs || [] };   // `legs`: RouteCost's per-leg days and gas (the floor 3 route map labels each climb with its own days)
   });
   const result = { routes, approximate: res.approximate, sortBy, owed: !(state.catchesLeft > 0), ms: _nowMs() - t0, nodes: res.nodes, searchMs: res.searchMs, repriceMs: res.repriceMs, cached: false };
   _memo = { key, result };

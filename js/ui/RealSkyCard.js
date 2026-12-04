@@ -185,6 +185,8 @@ const FLOOR_CHART = 5;
 const NAME_DOUBLE_MS = 350;
 /** The touch panel's tallest allowed height, px (Sky 23): see `panelPlacement`. */
 export const PANEL_MAX_PX_GLASS = 342;
+/** The iPad's bottom thumb rest, px (RailGeometry: "clear of the bottom ~100 pt iPad thumb rest"): the floor 4 panel stops this far above the screen's bottom. */
+export const PANEL_THUMB_REST_PX = 100;
 /** The key's row heights, px, mouse / touch (DECISIONS §122; the same 22 / 44 as the old key), and the indent of each level (§122 plan: 10 px per level). */
 export const KEY_ROW_PX = 22, KEY_ROW_PX_GLASS = 44;
 export const KEY_INDENT_PX = 10;
@@ -230,12 +232,16 @@ const CLOCK_ID = 'map-clock-slider';
 export function panelPlacement(glass, floor, clockUp = true) {
   if (floor === FLOOR_GLOBE || floor === FLOOR_CHART) {
     const inset = 'env(safe-area-inset-top, 0px)';
+    const topPx = clockUp ? SKY_CLOCK_EDGE_PX + SKY_CLOCK_H_PX - SKY_CLOCK_OVERLAP_PX : 0;
+    // Sky 54 E2 (owner 12-02, his iPad: the rail blocked the lower part): the rail is gone on the iPad's floor 4, so the panel there may grow down to the
+    // bottom thumb rest (100 px, RailGeometry's) and its card scrolls only when taller than that. Floor 5 (page 1, the object card alone) keeps the 342 px.
+    const toThumb = `calc(100vh - ${topPx}px - ${inset} - ${PANEL_THUMB_REST_PX}px - env(safe-area-inset-bottom, 0px))`;
     return {
-      top: clockUp ? `calc(${inset} + ${SKY_CLOCK_EDGE_PX + SKY_CLOCK_H_PX - SKY_CLOCK_OVERLAP_PX}px)` : inset,
+      top: clockUp ? `calc(${inset} + ${topPx}px)` : inset,
       bottom: 'auto',
       right: 'env(safe-area-inset-right, 0px)',
-      // Sky 23: the iPad panel is at most 342 px high (the ISS card's size); anything taller scrolls inside the panel.
-      maxHeight: glass ? `min(${PANEL_MAX_PX_GLASS}px, calc(100vh - 260px))` : 'calc(100vh - 260px)',
+      // Sky 23: the iPad panel is at most 342 px high (the ISS card's size) on page 1; anything taller scrolls inside the panel.
+      maxHeight: glass ? (floor === FLOOR_GLOBE ? toThumb : `min(${PANEL_MAX_PX_GLASS}px, calc(100vh - 260px))`) : 'calc(100vh - 260px)',
     };
   }
   return { top: '176px', bottom: 'auto', right: '12px', maxHeight: 'calc(100vh - 260px)' };
@@ -1290,8 +1296,12 @@ export class RealSkyCard {
       row.setAttribute('role', 'button');
       row.setAttribute('aria-expanded', r.open ? 'true' : 'false');
       row.setAttribute('aria-label', r.label);
+      // Sky 54 E3: the tick box sits where a plain row's does (row padding 3 px): the wrap's own padding (touch: 14 px each side) hangs to the left of it,
+      // and a part with no tick keeps an empty space as wide as the wrap is past the tick, so its label starts where a ticked part's does.
+      const wrapW = glass ? 40 : 20, wrapPad = (wrapW - 12) / 2;
+      if (!r.tick) row.append(el('span', `flex:none;width:${wrapW - wrapPad}px`));
       if (r.tick) {
-        const wrap = el('span', `flex:none;display:flex;align-items:center;justify-content:center;align-self:stretch;width:${glass ? 40 : 20}px`);
+        const wrap = el('span', `flex:none;display:flex;align-items:center;justify-content:center;align-self:stretch;width:${wrapW}px;margin-left:-${wrapPad}px`);
         wrap.id = `${row.id}-box`;
         wrap.setAttribute('role', 'checkbox');
         wrap.setAttribute('tabindex', '0');
@@ -1299,7 +1309,9 @@ export class RealSkyCard {
         wrap.setAttribute('aria-checked', aria(r.tick));
         wrap.title = row.title;
         wrap.append(tickBox(r.tick));
-        wireNode(wrap, () => this.setGroupTicked(r.id, this.groupState(r.id) !== 'on'));
+        // Sky 54 E1: Country and Famous have no kinds: a dash there (some of their boxes lit) means "turn it off" on a tap (the old `!== 'on'` asked for on, which re-lit
+        // what was already lit, so the tick never changed); the next tap brings back what was lit (rule 4). Parts with kinds, and the families, keep dash -> on.
+        wireNode(wrap, () => { const st = this.groupState(r.id); this.setGroupTicked(r.id, r.id === 'country' || r.id === 'famous' ? st === 'off' : st !== 'on'); });
         row.append(wrap);
         if (r.tick === 'off') row.style.opacity = '0.6';
       }
