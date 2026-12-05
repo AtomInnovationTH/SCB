@@ -4405,6 +4405,16 @@ export class CameraSystem {
       }
     } else {
       lc.rideDirSlerp = false;
+      // Ship to Earth: `dir` is frozen here for the whole ride, so freeze the direction the camera shows (lifted above
+      // Earth's glow layer at this distance from the ship now), not an unlifted one: no jump on the ride's first frame.
+      if (lc.rideAnchorFrom === 'ship' && lc.localSeeded) {
+        const A = this._ladderShipAnchor(this._lastPlayerPos, this._tmpVecC);
+        const a = A.length();
+        if (a > Constants.ATMOSPHERE_RADIUS) {
+          const rad = this._glowRadWorld || (this._glowRadWorld = new THREE.Vector3());
+          this._ladderKeepAboveGlow(lc.dir, rad.copy(A).multiplyScalar(1 / a), a, lc.curDistU);
+        }
+      }
     }
     // Leaving floor 3's eased map view ship-to-ship (a jump to floor 2 or 1, a very fast scroll in): the live pose is the
     // side view, and the ease would swing it to the chase pose for about 1 s after landing. Aim the ride at the
@@ -5600,15 +5610,34 @@ export class CameraSystem {
   }
 
   /**
+   * @private Push a camera position that is inside the glow limit radially out to it (Earth's centre is the origin), for a
+   * ride that moves the anchor (`_ladderKeepAboveGlow` needs a fixed anchor). A position at or beyond the limit, or at the
+   * very centre (no direction to push along), is left alone; so is a ride whose ship is itself inside the limit (nothing
+   * to stay above, as in `_ladderKeepAboveGlow`).
+   * @param {THREE.Vector3} pos camera position (edited in place)
+   * @param {THREE.Vector3} playerPos the live mother position (the ship end of the ride)
+   * @returns {THREE.Vector3} `pos`
+   */
+  _ladderRideKeepAboveGlow(pos, playerPos) {
+    const L = Constants.ATMOSPHERE_RADIUS + LADDER_GLOW_MARGIN_U;
+    const r = pos.length();
+    if (!(r < L && r > 1e-9)) return pos;
+    if (!(this._ladderShipAnchor(playerPos, this._tmpVecC).length() > L)) return pos;
+    pos.multiplyScalar(L / r);
+    return pos;
+  }
+
+  /**
    * @private The ship anchor's distance from Earth's centre and its radial in the local (r,t,n) frame, for
    * `_ladderKeepAboveGlow` on the stored local pose (the mother's radial is local x; a followed daughter's differs a little).
-   * Writes `this._glowRad` (unit, local). Returns the distance (0 when the anchor sits at the origin).
+   * Writes `this._glowRadLocal` (unit, LOCAL frame; the world-frame radial of the final lift is `this._glowRadWorld`, a
+   * separate temporary so neither depends on call order). Returns the distance (0 when the anchor sits at the origin).
    * @param {THREE.Vector3} playerPos the live mother position
    */
   _ladderAnchorRadialLocal(playerPos) {
     const lc = this._ladderCam;
     const A = this._glowA || (this._glowA = new THREE.Vector3());
-    const rad = this._glowRad || (this._glowRad = new THREE.Vector3());
+    const rad = this._glowRadLocal || (this._glowRadLocal = new THREE.Vector3());
     this._ladderShipAnchor(playerPos, A);
     const a = A.length();
     if (a < 1e-9) return 0;
@@ -5755,7 +5784,7 @@ export class CameraSystem {
         // to the limit BEFORE the pitch (a zoom may have tightened it since the last drag) and AFTER it, so there is no
         // hidden wind-up past the limit: a drag back up answers at once. The yaw keeps the angle from the radial.
         const glowA = shipAnchored ? this._ladderAnchorRadialLocal(playerPos) : 0;
-        if (glowA > 0) this._ladderKeepAboveGlow(v, this._glowRad, glowA, lc.curDistU);
+        if (glowA > 0) this._ladderKeepAboveGlow(v, this._glowRadLocal, glowA, lc.curDistU);
         const right = lc._dragRight.crossVectors(up, v);
         if (right.lengthSq() > 1e-12) {
           right.normalize();
@@ -5767,7 +5796,7 @@ export class CameraSystem {
           if (target !== angle) v.applyAxisAngle(right, target - angle);
         }
         v.normalize();
-        if (glowA > 0) this._ladderKeepAboveGlow(v, this._glowRad, glowA, lc.curDistU);
+        if (glowA > 0) this._ladderKeepAboveGlow(v, this._glowRadLocal, glowA, lc.curDistU);
         if (turn.theta !== 0 || turn.phi !== 0) lc.viewReturn.moved = true;   // a drag turn was applied this frame (the return's wait restarts)
         if (shipAnchored && lc.floor != null) {
           const m = lc.dragMemory[lc.floor] || (lc.dragMemory[lc.floor] = new THREE.Vector3());
@@ -5796,6 +5825,15 @@ export class CameraSystem {
           lc.dir.copy(earthTurnDirAt(et.start, et.target, et.t, et.ease));
         }
       }
+    }
+
+    // Held to the limit every frame while no ride runs, after every writer of the stored pose (drag, glide home, home ease):
+    // the stored and the shown view always agree. So a zoom out from a steep down angle leaves no hidden extra angle (the
+    // next ride would jump), and the glide home starts from the angle the screen shows, not from one below the limit.
+    // Cost: a steep angle dragged at a short distance is not remembered across a zoom out and in.
+    if (shipAnchored && !lc.riding) {
+      const glowA = this._ladderAnchorRadialLocal(playerPos);
+      if (glowA > 0) this._ladderKeepAboveGlow(lc.local, this._glowRadLocal, glowA, lc.curDistU);
     }
 
     // Resolve the world dolly direction for this frame. Ship anchor: the local pose on the LIVE frame (heading-relative,
@@ -5855,7 +5893,7 @@ export class CameraSystem {
     if (lc.anchor === 'ship' && !(lc.riding && lc.rideAnchorFrom !== lc.anchor)) {
       const a = anchorPos.length();
       if (a > Constants.ATMOSPHERE_RADIUS) {
-        const rad = this._glowRad || (this._glowRad = new THREE.Vector3());
+        const rad = this._glowRadWorld || (this._glowRadWorld = new THREE.Vector3());
         rad.copy(anchorPos).multiplyScalar(1 / a);
         const lifted = this._glowDir || (this._glowDir = new THREE.Vector3());
         lifted.copy(dirUse);
@@ -5864,6 +5902,13 @@ export class CameraSystem {
       }
     }
     this.camera.position.copy(anchorPos).addScaledVector(dirUse, distU);
+    // A ride between a ship floor and the Earth floor (3 to 4 and back) moves the anchor from the ship to Earth's centre
+    // (or back), so the angle lift above cannot hold: the straight flight dipped through the glow layer and the solid
+    // Earth (64.3 u from the home pose, 55.8 u from a pose at the limit, 53.8 u on the way back; probe 2026-12-05).
+    // Instead the finished camera position is pushed radially out to the limit: a continuous path (only the part that
+    // would be inside is replaced, by the nearest point of the limit sphere along the line to Earth's centre), and the
+    // look-at below still aims at the anchor, so the camera keeps looking where the ride aims.
+    if (lc.riding && lc.rideAnchorFrom !== lc.anchor) this._ladderRideKeepAboveGlow(this.camera.position, playerPos);
     if (lookPos !== anchorPos && cf.w > 0) { cf.camRel.copy(this.camera.position).sub(cf.base); cf.camRelOk = true; } else cf.camRelOk = false;
     // Up-frame ("one change at a time: the roll is its own phase"). On-floor (and same-anchor rides) the up rule is
     // exact: radial for a ship anchor (roll-free), Earth-north for an earth anchor. Cross-anchor rides (F5↔F6) are
