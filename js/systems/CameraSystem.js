@@ -65,6 +65,12 @@ const VIEW_LABELS = {
 export const LADDER_LEVEL_MS = 600;
 /** Wall ms without a ladder update after which ladderDragNudge drops nudges (paused / hidden / blurred; ~15 frames at 60 fps). */
 export const LADDER_NUDGE_STALE_MS = 250;
+/**
+ * A ship-anchored view (floors 1-3) keeps the camera at least this far outside Earth's glow layer (owner 12-05, §131 row
+ * 21 item 2): the shell (Constants.ATMOSPHERE_RADIUS) is drawn BackSide and its shader assumes the camera is outside, so a
+ * camera under it sees thick green haze, and one swung down further sits inside the solid Earth. Scene units.
+ */
+export const LADDER_GLOW_MARGIN_U = 0.05;
 
 /**
  * Drag coast is PER SECOND: speed is rad/s and decays `damping ** (step * 60)`, so the `damping` constants (0.92) mean
@@ -5563,6 +5569,55 @@ export class CameraSystem {
   }
 
   /**
+   * @private Lift a ship-anchored view's direction `v` (unit, edited in place) so the camera `anchor + v × dist` stays at
+   * least Constants.ATMOSPHERE_RADIUS + LADDER_GLOW_MARGIN_U from Earth's centre (owner 12-05, §131 row 21 item 2). The
+   * distance from the anchor is kept; only the angle from the anchor's radial `rad` (unit, in `v`'s frame) is limited:
+   * |cam|² = a² + s² + 2·a·s·cos(angle) ≥ L²  →  cos(angle) ≥ (L² − a² − s²) / (2·a·s). A view already above the limit,
+   * a far camera whose circle clears the shell (the bound is ≤ −1) and an anchor already inside L (nothing to lift to)
+   * are left alone. The turn is about `rad × v`, so the heading (azimuth about the radial) is kept.
+   * @param {THREE.Vector3} v view direction from the anchor, unit (any frame)
+   * @param {THREE.Vector3} rad the anchor's direction from Earth's centre, unit, in the same frame as `v`
+   * @param {number} a the anchor's distance from Earth's centre
+   * @param {number} s the camera's distance from the anchor
+   * @returns {THREE.Vector3} `v`
+   */
+  _ladderKeepAboveGlow(v, rad, a, s) {
+    const L = Constants.ATMOSPHERE_RADIUS + LADDER_GLOW_MARGIN_U;
+    if (!(a > L) || !(s > 0)) return v;
+    const cMin = (L * L - a * a - s * s) / (2 * a * s);
+    if (cMin <= -1) return v;
+    const c = v.dot(rad);
+    if (c >= cMin) return v;
+    const p = this._ladderGlowTmp || (this._ladderGlowTmp = new THREE.Vector3());
+    p.copy(v).addScaledVector(rad, -c);                      // the part of v across the radial
+    if (p.lengthSq() < 1e-12) {                              // straight down: any side will do (keep the local y axis's side)
+      p.set(0, 1, 0).addScaledVector(rad, -rad.y);
+      if (p.lengthSq() < 1e-12) p.set(0, 0, 1).addScaledVector(rad, -rad.z);
+    }
+    p.normalize();
+    v.copy(rad).multiplyScalar(cMin).addScaledVector(p, Math.sqrt(1 - cMin * cMin));
+    return v.normalize();
+  }
+
+  /**
+   * @private The ship anchor's distance from Earth's centre and its radial in the local (r,t,n) frame, for
+   * `_ladderKeepAboveGlow` on the stored local pose (the mother's radial is local x; a followed daughter's differs a little).
+   * Writes `this._glowRad` (unit, local). Returns the distance (0 when the anchor sits at the origin).
+   * @param {THREE.Vector3} playerPos the live mother position
+   */
+  _ladderAnchorRadialLocal(playerPos) {
+    const lc = this._ladderCam;
+    const A = this._glowA || (this._glowA = new THREE.Vector3());
+    const rad = this._glowRad || (this._glowRad = new THREE.Vector3());
+    this._ladderShipAnchor(playerPos, A);
+    const a = A.length();
+    if (a < 1e-9) return 0;
+    A.multiplyScalar(1 / a);
+    rad.set(A.dot(lc._R), A.dot(lc._T), A.dot(lc._N));
+    return a;
+  }
+
+  /**
    * @private The canonical chase-behind local pose: behind (t < 0) and slightly above (r > 0, n = 0) with the elevation
    * of the shipped CHASE offset (offsetAbove / offsetBehind), so an Earth→ship descent lands where the shipped chase
    * camera would sit.
@@ -5696,6 +5751,11 @@ export class CameraSystem {
         const v = shipAnchored ? lc.local : lc.dir;
         const up = shipAnchored ? lc._localUp : this._ladderUpFor(lc.anchor, radialDir, lc._dragUp);
         v.applyAxisAngle(up, turn.theta);                       // yaw around the pole
+        // Ship views keep the camera above Earth's glow layer (owner 12-05, §131 row 21 item 2): the stored pose is held
+        // to the limit BEFORE the pitch (a zoom may have tightened it since the last drag) and AFTER it, so there is no
+        // hidden wind-up past the limit: a drag back up answers at once. The yaw keeps the angle from the radial.
+        const glowA = shipAnchored ? this._ladderAnchorRadialLocal(playerPos) : 0;
+        if (glowA > 0) this._ladderKeepAboveGlow(v, this._glowRad, glowA, lc.curDistU);
         const right = lc._dragRight.crossVectors(up, v);
         if (right.lengthSq() > 1e-12) {
           right.normalize();
@@ -5707,6 +5767,7 @@ export class CameraSystem {
           if (target !== angle) v.applyAxisAngle(right, target - angle);
         }
         v.normalize();
+        if (glowA > 0) this._ladderKeepAboveGlow(v, this._glowRad, glowA, lc.curDistU);
         if (turn.theta !== 0 || turn.phi !== 0) lc.viewReturn.moved = true;   // a drag turn was applied this frame (the return's wait restarts)
         if (shipAnchored && lc.floor != null) {
           const m = lc.dragMemory[lc.floor] || (lc.dragMemory[lc.floor] = new THREE.Vector3());
@@ -5787,6 +5848,20 @@ export class CameraSystem {
       const focusDist = ((cf.reelView || cf.phase === 'station' || cf.zoomed) && cf.safeDist > 0) ? Math.max(cf.dist, cf.safeDist) : Math.min(lc.curDistU, cf.dist);
       distU += (focusDist - lc.curDistU) * cf.w;
       if (cf.dirSeeded) dirUse = this._catchFocusBlendDir(lc.dir, cf.dir, cf.w, cf.v, cf.azKeep);   // never over the radial pole
+    }
+    // The one place every ship-view pose becomes a camera position (drag, zoom, glide home, home ease, rides, catch
+    // focus): lift the direction, not the stored pose, so the camera never sits inside Earth's glow layer (owner 12-05,
+    // §131 row 21 item 2). Not during a ride from an Earth anchor (the anchor is mid-lerp), never on the floor-4 globe.
+    if (lc.anchor === 'ship' && !(lc.riding && lc.rideAnchorFrom !== lc.anchor)) {
+      const a = anchorPos.length();
+      if (a > Constants.ATMOSPHERE_RADIUS) {
+        const rad = this._glowRad || (this._glowRad = new THREE.Vector3());
+        rad.copy(anchorPos).multiplyScalar(1 / a);
+        const lifted = this._glowDir || (this._glowDir = new THREE.Vector3());
+        lifted.copy(dirUse);
+        this._ladderKeepAboveGlow(lifted, rad, a, distU);
+        dirUse = lifted;
+      }
     }
     this.camera.position.copy(anchorPos).addScaledVector(dirUse, distU);
     if (lookPos !== anchorPos && cf.w > 0) { cf.camRel.copy(this.camera.position).sub(cf.base); cf.camRelOk = true; } else cf.camRelOk = false;
