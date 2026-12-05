@@ -1366,7 +1366,9 @@ export class RealSkyLayer {
       'box-sizing:border-box', 'border-radius:50%', 'border:2px solid #ffffff', 'box-shadow:0 0 0 1px rgba(0,0,0,0.75), inset 0 0 0 1px rgba(0,0,0,0.75)'].join(';');
     const label = this._doc.createElement('div');
     label.id = 'real-sky-hover-label';
-    label.style.cssText = ['position:fixed', 'display:none', 'pointer-events:none', 'z-index:35', 'max-width:260px', 'box-sizing:border-box', 'padding:3px 7px',
+    // z-index 36 (owner 12-05: "ring lables should have a higher z-layer... so they are readable above other lables"): over the dot and place
+    // names (35), the cluster icons and height list (33); level with the panels (36).
+    label.style.cssText = ['position:fixed', 'display:none', 'pointer-events:none', 'z-index:36', 'max-width:260px', 'box-sizing:border-box', 'padding:3px 7px',
       'border-radius:4px', 'border-left:3px solid #ffffff', 'background:rgba(8,12,22,0.88)', 'color:#e8eefc', 'font-family:var(--font-mono)', 'font-size:12px',
       'line-height:1.3', 'white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis', 'user-select:none', '-webkit-user-select:none'].join(';');
     this._doc.body.appendChild(ring);
