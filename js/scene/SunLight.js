@@ -1518,12 +1518,7 @@ export class SunLight {
       this._moonDepthMask.scale.setScalar(s);
     }
 
-    // Name label: camera-relative "below", one label gap under the (small) disc.
-    if (this._moonLabel) {
-      const down = this._downTmp.set(0, -1, 0).applyQuaternion(this.camera.quaternion);
-      const gap = Constants.MOON_LABEL_OFFSET - this._moonR0;   // the stylized gap under its disc's edge
-      this._moonLabel.position.copy(moonPos).add(down.multiplyScalar(this._moonR0 * s + gap));
-    }
+    // Name label: none here (hidden below, owner 12-05); the stylized Moon on floors 1-3 keeps its label.
 
     // Earth hides it: angle between the Earth-centre direction and the Moon's, against Earth's angular radius + the Moon's.
     let vis = 1, wholeBehind = false;
@@ -1544,14 +1539,8 @@ export class SunLight {
     if (this._moonDepthMask) this._moonDepthMask.visible = false;
     this.moonMesh.renderOrder = REAL_MOON_RENDER_ORDER;
     if (this._moonLabel) {
-      // The label is a sprite under the disc: with the depth cut it is hidden by Earth like the disc, but a label just outside the limb must not
-      // stay when the disc's centre is behind Earth (a name with no Moon over it): so it needs the centre clear.
-      let centreClear = vis > 0;
-      if (depthCut && camDist > Constants.EARTH_RADIUS) {
-        const toE = this._occToEarth.copy(cam).multiplyScalar(-1 / camDist);
-        centreClear = Math.acos(Math.max(-1, Math.min(1, toE.dot(dir)))) > Math.asin(Constants.EARTH_RADIUS / camDist);
-      } else if (depthCut) centreClear = true;
-      this._moonLabel.visible = centreClear && !this._labelsHidden;
+      // No "Moon" name on the real-sky floors (owner 12-05: "maybe moon does not need a "moon" lable"; it showed over Earth zoomed out).
+      this._moonLabel.visible = false;
     }
     this._moonMaterial.uniforms.uOpacity.value = Constants.MOON_BASE_OPACITY * (depthCut ? 1 : vis);   // no ghost fade with the depth cut. Opacity stays 0.85: no star or Milky Way shows through (B7 probe: 0 px differ in 5 poses at 0.85 and at 1)
     this._setAtmosphereOrder(ATMOSPHERE_AFTER_MOON_ORDER);
