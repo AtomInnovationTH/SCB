@@ -761,6 +761,18 @@ function freshWalk(state) {
 const sigOf = (w) => w.sigDone + w.sigGroup.slice().sort().join(',');
 function sigMove(w, token) { w.sigDone += `${w.sigGroup.slice().sort().join(',')}>${token};`; w.sigGroup = []; w.shape += `${token};`; }
 
+/**
+ * Has the walk `w` anything a satellite stop would take off her? At a satellite `runStop` (the `kind === 'sat'` branch) hands over the big pieces
+ * aboard (a piece still melting stays aboard but is not left to chance), sells the route's metal and the hold's metal, and drops a capsule-city part.
+ * It does not refuel (the model has no gas buy), it takes no part but a capsule's, and what else it does is the leg itself (a few grams of gas, hundredths
+ * of a day, the tilt back) and putting her back in the satellites' plane. With none of those a satellite stop is a detour: the same route without it is
+ * never worse, and it read the same on the pane (owner 2026-12-05: three rows with the same gas, days and pay, one of them through `sat500`
+ * for 0.001 kg and 0.01 d at the real 350 km start). The search does not take it (`bestRoutes`).
+ */
+function satHasNothingToTake(w) {
+  return w.aboard.length === 0 && !(w.metalKg > 0) && !(w.holdSaleCr > 0) && !(w.byCapsule && w.partAboard && !w.partPaid);
+}
+
 /** The node gap moves by the station's rate minus hers over a leg's `days` (NodeDrift.gapChangeOverLeg); `samples` only for an exact transfer. Not tracked: nothing. */
 function advanceGap(w, state, days, fromKm, altKm, samples) {
   if (w.gapDeg === null || !(days > 0)) return;
@@ -1159,9 +1171,14 @@ export function bestRoutes(state, candidates, opts = {}) {
     const probe = { valueCr: w.valueCr, gasKg: w.gasUsedKg, days: w.days };
     if (found.length >= pool && cmp(probe, found[found.length - 1]) >= 0) return;      // not good enough to enter: no need to name its shape
     const sig = sortBy === 'days' ? w.shape : sigOf(w);        // by days a route is its moves: which pieces it takes on the way is not a different route
-    const entry = { order: order.slice(), sig, ...probe };
+    const entry = { order: order.slice(), sig, shape: w.shape, ...probe };
     const same = found.findIndex((f) => f.sig === sig);
-    if (same >= 0) { if (cmp(entry, found[same]) < 0) found[same] = entry; else return; } else found.push(entry);
+    if (same >= 0) { if (cmp(entry, found[same]) < 0) found[same] = entry; else return; } else {
+      // the same moves and the same gas, days and pay to the digit: a melt marked where nothing follows it that burns, or a piece whose swap changes nothing,
+      // is not another route (the pane would show two rows that read the same); the shorter one stays
+      const twin = found.findIndex((f) => f.shape === entry.shape && Math.abs(f.valueCr - probe.valueCr) < 1e-9 && Math.abs(f.gasKg - probe.gasKg) < 1e-9 && Math.abs(f.days - probe.days) < 1e-9);
+      if (twin >= 0) { if (entry.order.length < found[twin].order.length) found[twin] = entry; else return; } else found.push(entry);
+    }
     found.sort(cmp);
     if (found.length > pool) found.length = pool;
   };
@@ -1186,6 +1203,7 @@ export function bestRoutes(state, candidates, opts = {}) {
         for (let i = 0; i < n; i++) {
           if (used[i]) continue;
           nodes++;
+          if (candidates[i].kind === 'sat' && satHasNothingToTake(w)) continue;      // a satellite with nothing to hand over or sell is a detour, not a route
           const w2 = clone(w);
           if (!runStop(w2, candidates[i], state, null, true, depth, null)) continue;
           used[i] = true; order.push(i);
@@ -1206,6 +1224,7 @@ export function bestRoutes(state, candidates, opts = {}) {
           for (let i = 0; i < n; i++) {
             if (node.order.includes(i)) continue;
             nodes++;
+            if (candidates[i].kind === 'sat' && satHasNothingToTake(node.w)) continue;
             const w2 = clone(node.w);
             if (!runStop(w2, candidates[i], state, null, true, depth, null)) continue;
             const order = node.order.concat(i);
