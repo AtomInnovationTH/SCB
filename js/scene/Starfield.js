@@ -17,11 +17,12 @@ import { BRIGHT_STARS, CONSTELLATION_FIGURES, sampleFieldMagnitude, fieldSizeAlp
 import { DEG2RAD, clamp01, clamp, lerp, smoothstep01 } from '../core/MathUtil.js';
 
 /**
- * The ladder floors that show no constellation figures (owner 2026-11-21: "constellations should not be visible in floor 4").
- * Floor 4 is the Earth view; floor 5 in the code is the row of pages opened from it (the debris chart, the air chart), which
- * count as floor 4 for this rule. Floors 1-3 are unchanged: the player's own choice rules there.
+ * The ladder floors that show no constellation figures (owner 2026-11-21: "constellations should not be visible in floor 4";
+ * owner 2026-12-05: "constellations should not be visible on floor 3"). Floor 4 is the Earth view; floor 5 in the code is the
+ * row of pages opened from it (the debris chart, the air chart), which count as floor 4 for this rule. Floors 1-2 are
+ * unchanged: the player's own choice rules there.
  */
-export const CONSTELLATION_MASKED_FLOORS = Object.freeze([4, 5]);
+export const CONSTELLATION_MASKED_FLOORS = Object.freeze([3, 4, 5]);
 
 /**
  * The hub's ONE rule for Starfield's mask (`setMenuSuppressed`): hidden on the MENU, and on the Earth-view floors. Pure.
