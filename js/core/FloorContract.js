@@ -48,7 +48,7 @@ const F4_ARRIVE_ABOVE_U = F4_MIN_U * Math.pow(F4_PREV_TOP_U / F4_MIN_U, 0.42);
  * ship"). Same derivation as floor 4's: the free zone's top (z01 1 - WALL_ZONE_FRAC, the hard stop at the 3->4 crossing) is
  * F3_STOP_U, so the range's top is 1e-3 * (20 / 1e-3)^(1/0.85) = 114.8 u. Until 2026-12-02 the range was 1e-3..1.2 u (free zone
  * 0.41 u at the top); what that range fed is kept in scene units: per-notch zoom (`wheelStepScale`), the inner wall edge
- * (`wallLoFrac`), both arrivals (`entryZ01`), the marker search radius (ProxNetFloor.TACTICAL_RANGE_U) and the daughter-focus
+ * (`wallLoFrac`), the arrival from below (`entryZ01`), the marker search radius (ProxNetFloor.TACTICAL_RANGE_U) and the daughter-focus
  * zoom's outer limit (`focusOuterU`).
  */
 const F3_MIN_U = 1e-3;
@@ -60,9 +60,9 @@ const F3_OLD_SPAN = Math.log10(F3_OLD_TOP_U / F3_MIN_U);
 const F3_NEW_SPAN = Math.log10(F3_TOP_U / F3_MIN_U);
 /** z01 on floor 3's range of the distance `u` (log10 interpolation, as ZoomLadder.z01FromDistance). */
 const f3Z01 = (u) => Math.log10(u / F3_MIN_U) / F3_NEW_SPAN;
-/** The old arrivals (z01 0.25 / 0.75 of the 1e-3..1.2 range) in u: 589 m from below, 20.4 km from above. */
+/** The arrivals in u: 589 m from below (the old range's z01 0.25, kept) and, since Sky 57 A3, 15 u (1,500 km) from above (was 20.4 km, z01 0.75 of the old range). */
 const F3_ARRIVE_BELOW_U = F3_MIN_U * Math.pow(F3_OLD_TOP_U / F3_MIN_U, 0.25);
-const F3_ARRIVE_ABOVE_U = F3_MIN_U * Math.pow(F3_OLD_TOP_U / F3_MIN_U, 0.75);
+const F3_ARRIVE_ABOVE_U = 15;
 
 export const FloorContract = {
   /** Shared ladder geometry (docs/ladder/01-numbers.md "ladder position model"). */
@@ -249,17 +249,22 @@ export const FloorContract = {
       // the free zone's top, the hard stop at the 3->4 crossing, is 20 u (2,000 km): the route map. `wheelStepScale` (old span 3.079
       // decades / new span 5.060, 0.609) keeps every wheel notch as it was and `wallLoFrac` (0.15 of the old range, 0.0913 of the
       // new) keeps the inner wall edge at 290 m. `mapFromU`: from this distance from her ship (200 km) on, the map shows.
-      // `focusOuterU` is the daughter-focus zoom's own outer limit, the old free zone's top (0.41 u). `entryZ01` keeps both arrivals.
+      // `focusOuterU` is the daughter-focus zoom's own outer limit, the old free zone's top (0.41 u). `entryZ01` keeps the arrival from below (from above: 15 u since Sky 57 A3).
       camera: { distU: [F3_MIN_U, F3_TOP_U], rangeLog10: logRange(F3_MIN_U, F3_TOP_U), fov: 60, near: 3e-5, far: 500, upFrame: 'ship',
         wheelStepScale: F3_OLD_SPAN / F3_NEW_SPAN, wallLoFrac: WALL_ZONE_FRAC * F3_OLD_SPAN / F3_NEW_SPAN,
         mapFromU: 2, focusOuterU: F3_MIN_U * Math.pow(F3_OLD_TOP_U / F3_MIN_U, 1 - WALL_ZONE_FRAC) },
-      // Arrival z01 (overrides LADDER_GEOMETRY.ENTRY_Z01_*), derived from the arrivals of the old range in u: fromBelow 589 m
-      // (z01 0.152 now), fromAbove 20.4 km (z01 0.456 now), so the globe -> floor 3 ride still lands 20 km from her ship.
+      // Arrival z01 (overrides LADDER_GEOMETRY.ENTRY_Z01_*): fromBelow 589 m (z01 0.152, the old range's arrival, kept); fromAbove (Sky 57 A3,
+      // owner's pick 2026-12-05: "coming back from the globe lands on the map") 15 u = 1,500 km (z01 0.825), where the route map is full
+      // (from 4.5 u) and one outward wheel notch (z01 +0.0244) stays under the 3->4 wall's inner edge (z01 0.85 = 20 u); until then
+      // 20.4 km, from where she had to zoom out 10x to see the map.
       entryZ01: { fromBelow: f3Z01(F3_ARRIVE_BELOW_U), fromAbove: f3Z01(F3_ARRIVE_ABOVE_U) },
       humps: { inFirmness: 1.6 },
       timeCap: 4, // danger-capped: conjunction inside horizon ramps to 1x before the knock
       fidelity: { nearField: true, physicsMode: 'realtime', debrisMode: 'tactical' },
-      costume: { leave: ['TargetReticle'], arrive: ['ThreatRings', 'ApproachPlanner', 'NavSphere:corner-minimap'], transform: 'navsphere-to-minimap' },
+      // Sky 57 A2 (owner's pick, 2026-12-05: "with the ball hidden on floor 3"): no nav sphere on floor 3. It used to be mounted small
+      // ('NavSphere:corner-minimap', transform 'navsphere-to-minimap'); its 200 m / 5 km rings mean nothing at 20-2,000 km and its
+      // Earth and prograde marks flipped front / back at depth ~0 on the map view. ProxNetFloor's `floor3ShowsBall` is the one switch.
+      costume: { leave: ['TargetReticle'], arrive: ['ThreatRings', 'ApproachPlanner'], transform: null },
       contextPanel: 'tactical-approach',
       spaceVerb: 'approach',
       labelBudget: 7,

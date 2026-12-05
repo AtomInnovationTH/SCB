@@ -35,10 +35,11 @@ const SCROLL_STEP_MAX = 3;
 const SHOWN_MAX = 20;
 // A float sum of frame times can land a hair under the limit; this slack never lets a line leave early in play.
 const SHOW_TIME_SLACK_S = 1e-6;
-// Floors 4 and 5 (owner 2026-11-25, DECISIONS §105 row 5, replacing §74 row 2): the room hides the box; only a WARNING (amber or red)
-// shows it, for COMMS.PANE_FAR_SHOW_S, through this attribute, never through the density bit (so no room memory is written). An
+// Floors 4 and 5 (owner 2026-11-25, DECISIONS §105 row 5, replacing §74 row 2) and, since Sky 57 A5 (owner's pick 2026-12-05, "floor 3 shows only
+// what helps pick the next trip"), floor 3: the room hides the box; only a WARNING (amber or red), or on floor 3 the one line marked `floor3`
+// (the pair-setup offer: it asks for a key, plan C1), shows it, for COMMS.PANE_FAR_SHOW_S, through this attribute, never through the density bit (so no room memory is written). An
 // ordinary line goes into the `+` log silently (`_quietOnFar`).
-const FAR_FLOORS = Object.freeze([4, 5]);
+const FAR_FLOORS = Object.freeze([3, 4, 5]);
 export const FLASH_ATTR = 'data-comms-flash';
 const DENSITY_HIDDEN_ATTR = 'data-density-hidden';
 
@@ -218,7 +219,7 @@ export class CommsPanel {
     try { const f = this._floorFn(); return typeof f === 'number' ? f : null; } catch (_e) { return null; }
   }
 
-  /** @private True on floors 4 and 5. */
+  /** @private True on floors 3, 4 and 5 (the far-floor radio rule; floor 3 since Sky 57 A5). */
   _isFar() { return FAR_FLOORS.includes(this._floor()); }
 
   /** @private True while the room hides the box (the density bit is the player's/room's choice; only that bit counts). */
@@ -308,7 +309,7 @@ export class CommsPanel {
     if (!Array.isArray(this._waiting) || !Array.isArray(this._shown)) return;
     const keep = [];
     for (const m of this._waiting) {
-      if (isWarningOrWorse(m.priority)) { keep.push(m); continue; }
+      if (isWarningOrWorse(m.priority) || (m.floor3 === true && this._floor() === 3)) { keep.push(m); continue; }
       this._shown.push(m);
     }
     while (this._shown.length > SHOWN_MAX) this._shown.shift();
@@ -614,7 +615,7 @@ export class CommsPanel {
         let k = this._waiting.findIndex((w) => !isWarningOrWorse(w.priority));
         if (k < 0) k = this._waiting.length;
         this._waiting.splice(k, 0, m);
-      } else if (this._quietOnFar()) {
+      } else if (this._quietOnFar() && !(m.floor3 === true && this._floor() === 3)) {
         // DECISIONS §105 row 5 (owner 2026-11-25, replaces §74 row 2): on floors 4-5, while the room hides the box, an ordinary
         // line never shows it. It goes into the log at once (the `+` box lists it) and holds nothing up: no `_noteRowDrawn`
         // (that would start the temporary show), no `_sinceShown` reset (the queue clock is for lines that were shown).

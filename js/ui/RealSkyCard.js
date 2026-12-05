@@ -702,15 +702,18 @@ export class RealSkyCard {
   boxes() { return this._boxesNow(); }
 
   /**
-   * One of the plain "with ..." boxes: "with dead ones" (By mission), "with rocket stages" and "with debris" (Country). Turning one on shows every hidden kind the lit
-   * boxes then need (rule 3).
-   * @param {'dead'|'stages'|'debris'} key @param {boolean} [on] default: the other way round
+   * One of the plain "with ..." boxes: "with dead ones" (By mission), and under Country the ONE "with its stages and debris" box (`'with'`: it sets the `stages` and
+   * `debris` flags together, Sky 57 B4, supersedes §114 row 4's two boxes). Turning one on shows every hidden kind the lit boxes then need (rule 3).
+   * `'stages'` and `'debris'` alone still set their own flag (the saved state and the tests).
+   * @param {'dead'|'stages'|'debris'|'with'} key @param {boolean} [on] default: the other way round
    */
   setAlsoOn(key, on) {
-    if (!this._ensureInit() || !(key in this._ps.also)) return;
-    const want = on === undefined ? !this._ps.also[key] : on === true;
-    if (want === this._ps.also[key]) return;
-    this._ps = setAlso(this._ps, key, want);
+    const keys = key === 'with' ? ['stages', 'debris'] : [key];
+    if (!this._ensureInit() || !keys.every((k) => k in this._ps.also)) return;
+    const was = keys.some((k) => this._ps.also[k]);                 // the one tick reads on when either flag is
+    const want = on === undefined ? !was : on === true;
+    if (keys.every((k) => this._ps.also[k] === want)) return;
+    for (const k of keys) this._ps = setAlso(this._ps, k, want);
     if (want) {
       const hidden = this._hiddenKinds(), need = kindsNeeded(this._ps, this._boxesNow(), hidden);
       if (need.length) this._setHiddenKinds(hidden.filter((k) => !need.includes(k)));
@@ -763,6 +766,7 @@ export class RealSkyCard {
       ? partOn(this._ps, id, { boxes, hidden, languageFlag: this._getFlag ? this._getFlag() : null })
       : partOff(this._ps, id, { boxes, hidden });
     this._ps = r.state;
+    if (id === 'country' && on === true && this._ps.also.stages !== this._ps.also.debris) { this._ps = setAlso(setAlso(this._ps, 'stages', true), 'debris', true); }   // a memory of the old two boxes with one on: the one tick reads on, so both light (Sky 57 B4)
     this._setHiddenKinds(r.hidden);
     this._ps = afterKindHidden(this._ps, this._boxesNow(), this._hiddenKinds());
     this._commit();
@@ -786,6 +790,12 @@ export class RealSkyCard {
     const n = sw.filter((s) => s.isOn()).length;
     return n === 0 ? 'off' : n === sw.length ? 'on' : 'dash';
   }
+
+  /**
+   * Her ship is drawn on the globe (Sky 57): the You box has a tick on at least one row. With no You switches wired there is no box, and she stays drawn.
+   * @returns {boolean}
+   */
+  youShown() { return this._youList().length === 0 || this._youState() !== 'off'; }
 
   /** The You switches as one short text (a change shows in the key at the next frame, whoever made it: the ship card's marker click turns "details" off). */
   _youSig() { const s = (x) => (x ? (x.isOn() ? '1' : '0') : '-'); return `${s(this._you.range)}${s(this._you.details)}${s(this._you.hover)}${this._glass ? 'g' : ''}`; }
@@ -1246,8 +1256,7 @@ export class RealSkyCard {
     const countries = inPart('country');
     if (part('country', 0, ptick('country'))) {
       for (const b of countries) box(b, 1);
-      rows.push({ t: 'also', rid: 'also-stages', id: 'stages', depth: 1, label: 'with rocket stages', hover: 'adds the rocket stages of every lit country', tick: ps.also.stages ? 'on' : 'off' });
-      rows.push({ t: 'also', rid: 'also-debris', id: 'debris', depth: 1, label: 'with debris', hover: 'adds the debris of every lit country', tick: ps.also.debris ? 'on' : 'off' });
+      rows.push({ t: 'also', rid: 'also-with', id: 'with', depth: 1, label: 'with its stages and debris', hover: 'adds the rocket stages and the debris of every lit country', tick: (ps.also.stages || ps.also.debris) ? 'on' : 'off' });
     }
     // ---- Famous
     if (part('famous', 0, ptick('famous'))) for (const b of inPart('famous')) box(b, 1);

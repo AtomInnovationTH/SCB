@@ -29,6 +29,7 @@ import { Constants } from '../core/Constants.js';
 import { fetchData } from '../core/dataUrl.js';
 import { SkyPropagator, WGS72, GP_HEIGHT_RADIUS_KM, rotateInto } from '../systems/SkyPropagator.js';
 import { ringRule } from './GroupRings.js';
+import { ringText } from './RingFacts.js';
 import { GameClock } from '../systems/GameDate.js';
 import { meoRadialMap, radiusPxForAltKm, chartTextBoxes, chartTextVersion } from './SdaChart.js';
 import { cardFields, CLASS_COLORS, CLASS_NAMES, CLS_STARLINK, isStarlinkRow, MIL_COLOR } from './RealSkyCard.js';
@@ -95,6 +96,16 @@ export function groupRingOpacity(groupId) {
   return /^(famous|heavy)(\/|:|$)/.test(String(groupId || '')) ? FAMOUS_RING_OPACITY : GROUP_RING_OPACITY;
 }
 export const GROUP_RING_MAX = 40;
+/**
+ * Naming a group ring (Sky 57 B6, owner 12-04: "I don't know what the rings are"): a pointer within this many CSS px of a ring (mouse / finger) that is
+ * not on a dot names the ring (ui/RingFacts.js); the named ring is drawn RING_NAMED_WIDTH times as wide; a tapped name stays RING_TAP_MS; the ring
+ * already named keeps the name until another is nearer by more than RING_KEEP_PX (no flicker between two close rings).
+ */
+export const RING_HIT_PX = 6;
+export const RING_HIT_PX_GLASS = 10;
+export const RING_NAMED_WIDTH = 2;
+export const RING_TAP_MS = 5000;
+export const RING_KEEP_PX = 2;
 /** The Mac hover orbit (Sky 48 B3): the hovered dot's orbit, drawn faintly in its kind colour under the pointer (same widths as the group rings). */
 export const HOVER_ORBIT_OPACITY = 0.35;
 /** The rule is run again when the sky clock has moved this far (s) from where a group's nodes were taken: J2 moves Starlink's node 4.7°/day, so the clusters age. */
@@ -216,6 +227,10 @@ export class RealSkyLayer {
     this._hoverScr = { x: 0, y: 0 };    // scratch for _screenOf (no allocation per frame)
     this._hoverShown = { ring: false, label: false, rx: NaN, ry: NaN, lx: NaN, ly: NaN };   // last written ring / label state: a style is written only on change
     this._cursorOn = false;
+    this._ringHover = -1;               // index in _grLines of the ring the mouse names (Sky 57 B6), or -1
+    this._ringTap = null;               // {idx, x, y, ms}: the ring a tap named (a finger has no hover), until RING_TAP_MS or the next tap
+    this._ringText = '';                // the named ring's two lines
+    this._labelRingMode = false;        // the hover label is wearing its ring style (two lines, wider)
     // floor 4 look (lane sky-look-1121; DECISIONS §83 row 1: variant 'b' is the game's look on every host). Variant '0' = the old fixed-size
     // dots, the base scene built exactly as before; the other variants add Points beside it (one per dot size, one per lit size, one for rings) and hide the
     // original. Dev host only: `?look=<id>`, `window.__skyLook(id)`, `window.__skyLookStats()` switch it for comparing.
@@ -585,7 +600,7 @@ export class RealSkyLayer {
     if (this._grGroup) this._grGroup.visible = f4;
     if (this._canvas) this._canvas.style.opacity = f5 ? '1' : '0';
     if (!f4 && !f5 && (this._hover >= 0 || this._cursorOn)) this.hoverClear();   // another floor, a menu, the opening dive: no hover
-    if (!f4) this._hlDomHide();                    // rings and names belong to the globe
+    if (!f4) { this._hlDomHide(); this._ringNameClear(); }   // rings and names belong to the globe
     if (this._card) {
       if (this._card.setLayout) this._card.setLayout(this._isGlass(), this._floor);
       if (this._card.setLoadFailed) this._card.setLoadFailed(on && failed);
@@ -685,6 +700,7 @@ export class RealSkyLayer {
     if (this._floor === FLOOR_SDA) this._paint5(t);
     if (this._hl) this._hlFrame(t);
     if (this._grLines.length) this._ringsTick(t);
+    if (this._ringTap && this._now() - this._ringTap.ms > RING_TAP_MS) this._ringNameClear();
     this._hoverTick();
   }
 
@@ -786,10 +802,11 @@ export class RealSkyLayer {
     }
     if (this._grLines.length) {                        // the group rings: the same resolution, 1.5 px mouse / 2 px glass
       const gpx = this._isGlass() ? GROUP_RING_PX_GLASS : GROUP_RING_PX;
-      for (const r of this._grLines) {
-        const m = r.line.material;
+      const named = this._ringNamedIndex();
+      for (let k = 0; k < this._grLines.length; k++) {
+        const m = this._grLines[k].line.material, want = k === named ? gpx * RING_NAMED_WIDTH : gpx;
         if (m.resolution.x !== w || m.resolution.y !== h) m.resolution.set(w, h);
-        if (m.linewidth !== gpx) m.linewidth = gpx;
+        if (m.linewidth !== want) m.linewidth = want;
       }
     }
   }
@@ -1089,7 +1106,22 @@ export class RealSkyLayer {
    */
   tap(x, y, opts) {
     const i = this.pick(x, y, opts);
-    if (i < 0) { this._lastTap = null; return false; }
+    if (i < 0) {
+      this._lastTap = null;
+      // not on a dot: a ring under the tap is named (a finger has no hover; a mouse click on a ring keeps its name too) and drawn thicker for RING_TAP_MS
+      const glass = opts && opts.glass !== undefined ? opts.glass : this._isGlass();
+      const k = this._ringAt(x, y, glass ? RING_HIT_PX_GLASS : RING_HIT_PX);
+      if (k >= 0) {
+        this._ringTap = { idx: k, x, y, ms: this._now() };
+        this._ringShowText(k);
+        this._cursorSync();
+        this._placeHover();
+        return true;
+      }
+      if (this._ringTap) this._ringNameClear();   // a tap elsewhere puts the name away
+      return false;
+    }
+    this._ringNameClear();
     this.select(i);
     if (this._card && this._card.clearSearch) this._card.clearSearch();
     if (this._floor === FLOOR_NAVCOM && !(opts && opts.mouse)) {
@@ -1138,6 +1170,7 @@ export class RealSkyLayer {
   hoverClear() {
     this._hoverPtr = null;
     this._hoverMoved = false;
+    this._setRingHover(-1);
     this._setHover(-1);
   }
 
@@ -1159,9 +1192,13 @@ export class RealSkyLayer {
     if (this._hoverMoved || now - this._hoverPickMs >= HOVER_MIN_MS) {
       this._hoverPickMs = now;
       this._hoverMoved = false;
-      this._setHover(this.pick(p.x, p.y, { glass: false }));
+      const i = this.pick(p.x, p.y, { glass: false });
+      this._setHover(i);
+      // not on a dot: a ring under the pointer is named (the dot wins: pick() runs first and its radius, 12 px, is wider than the ring's, 6)
+      this._setRingHover(i >= 0 ? -1 : this._ringAt(p.x, p.y, RING_HIT_PX, this._ringHover));
     }
     if (this._hover >= 0) { this._placeHover(); this._hoverOrbitShow(); }
+    else if (this._ringHover >= 0) this._placeHover();
   }
 
   /** Make (or clear, -1) the hover: cursor, name text, and show / hide the ring and label. */
@@ -1169,10 +1206,7 @@ export class RealSkyLayer {
     const was = this._hover;
     this._hover = i;
     const on = i >= 0;
-    if (on !== this._cursorOn) {
-      this._cursorOn = on;
-      if (this._setCursor) this._setCursor(on ? 'pointer' : '');
-    }
+    this._cursorSync();
     if (i === was) return;
     if (!on) {
       this._hoverText = '';
@@ -1182,6 +1216,7 @@ export class RealSkyLayer {
       this._hoverOrbitShow();
       return;
     }
+    this._ringLabelMode(false);
     const d = this.describe(i);
     this._hoverText = d ? (d.flag ? `${d.name} ${d.flag.text}` : d.name) : '';   // the flag right after the name (Sky 48 B6, §122 row 5); the lit names on the globe carry none
     this._hoverBuild();
@@ -1190,6 +1225,137 @@ export class RealSkyLayer {
       this._hoverLabel.style.borderLeftColor = CLASS_COLORS[this._cls[i]] || '#ffffff';
     }
     this._hoverOrbitShow();
+  }
+
+  /** The pointer cursor is on while a dot or a ring is under the pointer (a click there does something). */
+  _cursorSync() {
+    const on = this._hover >= 0 || this._ringHover >= 0 || this._ringTap !== null;
+    if (on !== this._cursorOn) {
+      this._cursorOn = on;
+      if (this._setCursor) this._setCursor(on ? 'pointer' : '');
+    }
+  }
+
+  /** The label wears its ring style (two lines, up to 300 px) or its dot style (one line, 260 px). Written only on change. */
+  _ringLabelMode(on) {
+    if (on === this._labelRingMode || !this._hoverLabel) { this._labelRingMode = on && !!this._hoverLabel; return; }
+    this._labelRingMode = on;
+    const st = this._hoverLabel.style;
+    st.whiteSpace = on ? 'pre-line' : 'nowrap';
+    st.maxWidth = on ? '300px' : '260px';
+    st.overflow = on ? 'visible' : 'hidden';
+    st.textOverflow = on ? 'clip' : 'ellipsis';
+  }
+
+  /** The index of the ring that wears the name now (the mouse's, else a tap's), or -1. */
+  _ringNamedIndex() { return this._ringHover >= 0 ? this._ringHover : (this._ringTap ? this._ringTap.idx : -1); }
+
+  /**
+   * The ring nearest to a point (CSS px) within `R` px, or -1: each ring's 129 points are projected with the camera; a point behind the camera or behind Earth
+   * (the camera-to-point segment enters the sphere) breaks the line there; the distance is to the nearest drawn segment. Floor 4 only, rings shown only. `keep` =
+   * the ring named now: it stays while it is within R and no other is nearer than it by more than RING_KEEP_PX (no flicker between two close rings).
+   * @param {number} x @param {number} y @param {number} R @param {number} [keep]
+   * @returns {number} index into _grLines or -1
+   */
+  _ringAt(x, y, R, keep = -1) {
+    if (!this._grLines.length || !this._ringsOnFloor() || (this._grGroup && !this._grGroup.visible)) return -1;
+    const cam = this._viewProj();
+    if (!cam) return -1;
+    const v = this._getViewport(), W = v.w, H = v.h, m = this._vp.elements, cp = cam.position;
+    const RE = Constants.EARTH_RADIUS, cc = cp.x * cp.x + cp.y * cp.y + cp.z * cp.z - RE * RE;
+    let best = -1, bd = R, keepD = Infinity;
+    for (let k = 0; k < this._grLines.length; k++) {
+      const arr = this._grLines[k].line.geometry.attributes.instanceStart.data.array;   // 128 segments x [start xyz, end xyz]: the points are the starts, then the last end
+      const n = arr.length / 6;
+      let px = 0, py = 0, ok = false, d = Infinity;
+      for (let q = 0; q <= n; q++) {
+        const o = q < n ? 6 * q : 6 * (n - 1) + 3;
+        const X = arr[o], Y = arr[o + 1], Z = arr[o + 2];
+        const w = m[3] * X + m[7] * Y + m[11] * Z + m[15];
+        let vis = w > 1e-9;
+        if (vis) {
+          const ex = X - cp.x, ey = Y - cp.y, ez = Z - cp.z, a = ex * ex + ey * ey + ez * ez, b = cp.x * ex + cp.y * ey + cp.z * ez, disc = b * b - a * cc;
+          if (disc > 0) { const t1 = (-b - Math.sqrt(disc)) / a; if (t1 > 0 && t1 < 1) vis = false; }   // behind Earth
+        }
+        if (!vis) { ok = false; continue; }
+        const sx = ((m[0] * X + m[4] * Y + m[8] * Z + m[12]) / w * 0.5 + 0.5) * W, sy = (-(m[1] * X + m[5] * Y + m[9] * Z + m[13]) / w * 0.5 + 0.5) * H;
+        if (ok) {
+          const dx = sx - px, dy = sy - py, l2 = dx * dx + dy * dy;
+          let t = l2 > 1e-9 ? ((x - px) * dx + (y - py) * dy) / l2 : 0;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const e = Math.hypot(x - (px + t * dx), y - (py + t * dy));
+          if (e < d) d = e;
+        }
+        px = sx; py = sy; ok = true;
+      }
+      if (k === keep) keepD = d;
+      if (d < bd) { bd = d; best = k; }
+    }
+    if (keep >= 0 && keepD <= R && best !== keep && keepD - bd <= RING_KEEP_PX) return keep;
+    return best;
+  }
+
+  /** The text of ring k (RingFacts: its numbers, then its band's sentence). @param {number} k @returns {string} */
+  _ringTextOf(k) { return ringText(this._grLines[k]); }
+
+  /**
+   * The ring under a point, or null: `{ index, groupId, type, text }`. For probes and tests; the dot wins before this runs (see pick()).
+   * @param {number} x @param {number} y @param {{glass?: boolean}} [opts] @returns {{index:number, groupId:string, type:string, text:string}|null}
+   */
+  ringAt(x, y, opts = {}) {
+    const glass = opts.glass !== undefined ? opts.glass : this._isGlass();
+    const k = this._ringAt(x, y, glass ? RING_HIT_PX_GLASS : RING_HIT_PX);
+    return k < 0 ? null : { index: k, groupId: this._grLines[k].groupId, type: this._grLines[k].type, text: this._ringTextOf(k) };
+  }
+
+  /** The ring the mouse names now (index in the drawn rings) or -1; the ring a tap named, or -1 (probes and tests). */
+  ringHoverIndex() { return this._ringHover; }
+  ringTapIndex() { return this._ringTap ? this._ringTap.idx : -1; }
+  /** The ring name shown now ('' = none). */
+  ringNameText() { return this._ringText; }
+
+  /** The mouse names ring k (-1 = none): label text, cursor, and the label's place. Hiding it leaves a dot's own label alone. */
+  _setRingHover(k) {
+    if (k === this._ringHover) { if (k >= 0) this._ringShowText(k); return; }
+    this._ringHover = k;
+    if (k >= 0) { this._ringShowText(k); this._cursorSync(); return; }
+    this._cursorSync();
+    if (this._ringTap && this._hover < 0) { this._ringShowText(this._ringTap.idx); return; }   // a tapped name stays until it times out
+    this._ringText = '';
+    if (this._hover < 0) {
+      this._hoverText = '';
+      if (this._hoverLabel) this._hoverLabel.style.display = 'none';
+      this._hoverResetShown();
+    }
+  }
+
+  /** Put ring k's name in the label (written only when it changed). */
+  _ringShowText(k) {
+    const t = this._ringTextOf(k);
+    if (t === this._ringText && this._labelRingMode && this._hoverText === t) return;
+    this._ringText = t;
+    this._hoverBuild();
+    this._ringLabelMode(true);
+    this._hoverText = t;
+    if (this._hoverLabel) {
+      this._hoverLabel.textContent = t;
+      this._hoverLabel.style.borderLeftColor = this._grLines[k].line.material.color.getStyle();
+      this._hoverShown.lx = NaN; this._hoverShown.ly = NaN;
+    }
+  }
+
+  /** Forget every ring name (rings dropped, floor left, timed out, another tap). */
+  _ringNameClear() {
+    const had = this._ringHover >= 0 || this._ringTap !== null;
+    this._ringHover = -1; this._ringTap = null; this._ringText = '';
+    if (had) {
+      this._cursorSync();
+      if (this._hover < 0) {
+        this._hoverText = '';
+        if (this._hoverLabel) this._hoverLabel.style.display = 'none';
+        this._hoverResetShown();
+      }
+    }
   }
 
   _hoverBuild() {
@@ -1239,9 +1405,9 @@ export class RealSkyLayer {
   /** Put the ring on the hovered dot and the label beside the pointer (kept inside the viewport). A style is written only when its value changed. */
   _placeHover() {
     if (!this._hoverRing) return;
-    const c = this._hoverShown, ring = this._hoverRing, p = this._hoverPtr;
+    const c = this._hoverShown, ring = this._hoverRing, p = this._hoverPtr || (this._ringTap ? this._ringTap : null);
     const v = this._getViewport(), q = this._snap();
-    if (this._screenOf(this._hover)) {
+    if (this._hover >= 0 && this._screenOf(this._hover)) {
       const s = this._hoverScr;
       const rx = s.x - HOVER_RING_PX / 2, ry = s.y - HOVER_RING_PX / 2;   // unrounded: the ring is placed by transform, on the dot
       if (!c.ring) { ring.style.display = 'block'; c.ring = true; }
@@ -1250,9 +1416,10 @@ export class RealSkyLayer {
     if (p && this._hoverText) {
       const lab = this._hoverLabel;
       if (!c.label) { lab.style.display = 'block'; c.label = true; }
-      const w = Math.min(260, 14 + this._hoverText.length * 7.5);
+      const lines = this._hoverText.split('\n'), longest = Math.max(...lines.map((l) => l.length));
+      const w = Math.min(this._labelRingMode ? 300 : 260, 14 + longest * 7.5), hgt = this._labelRingMode ? 12 + lines.length * 34 : 24;   // two lines of up to 80 characters wrap to about 3 rows in 300 px
       const lx = Math.round(Math.max(4, p.x + 16 + w > v.w - 4 ? p.x - 16 - w : p.x + 16) * q) / q;
-      const ly = Math.round(Math.max(4, p.y + 22 + 24 > v.h ? p.y - 30 : p.y + 18) * q) / q;
+      const ly = Math.round(Math.max(4, p.y + 22 + hgt > v.h ? p.y - 6 - hgt : p.y + 18) * q) / q;
       if (lx !== c.lx) { lab.style.left = `${lx}px`; c.lx = lx; }
       if (ly !== c.ly) { lab.style.top = `${ly}px`; c.ly = ly; }
     }
@@ -1901,6 +2068,7 @@ export class RealSkyLayer {
       r.line.geometry.dispose(); r.line.material.dispose();
     }
     this._grLines = [];
+    this._ringNameClear();
   }
 
   /** Write one ring's points (scene units) into its fat line, in place. */
@@ -1963,13 +2131,13 @@ export class RealSkyLayer {
           if (this._grLines.length >= GROUP_RING_MAX) break;
           const inc = pl.incDeg * Math.PI / 180;
           // the nodes are those of the cached answer's time (entry.t): drawn now, they move on by the drift since then (a swap 20 days on is not 20 days stale)
-          this._ringAdd({ groupId: id, type: 'plane', raanDeg: pl.raanDeg, aKm: pl.aKm, cosI: Math.cos(inc), sinI: Math.sin(inc), driftDegS: pl.driftDegS }, g.color, t, entry.t);
+          this._ringAdd({ groupId: id, groupLabel: g.label || '', type: 'plane', raanDeg: pl.raanDeg, aKm: pl.aKm, incDeg: pl.incDeg, e: pl.e, cosI: Math.cos(inc), sinI: Math.sin(inc), driftDegS: pl.driftDegS }, g.color, t, entry.t);
         }
       } else {
         for (const c of res.circles) {
           for (const sign of [1, -1]) {
             if (this._grLines.length >= GROUP_RING_MAX) break;
-            this._ringAdd({ groupId: id, type: 'circle', latDeg: sign * c.latDeg, radiusKm: c.heightKm + GP_HEIGHT_RADIUS_KM }, g.color, t);
+            this._ringAdd({ groupId: id, groupLabel: g.label || '', type: 'circle', latDeg: sign * c.latDeg, radiusKm: c.heightKm + GP_HEIGHT_RADIUS_KM, incDeg: c.incDeg, e: c.e }, g.color, t);
           }
         }
       }

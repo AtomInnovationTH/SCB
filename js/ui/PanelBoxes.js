@@ -132,10 +132,10 @@ export function buildBoxes(cat, hl, opts = {}) {
   for (const ch of countryChoices(hl)) {
     const it = buildCountry(cat, hl, ch.flag, { stages: opts.alsoStages === true, debris: opts.alsoDebris === true });
     if (!it) continue;
-    const country = countryOf(hl, ch.flag);
+    const country = countryOf(hl, ch.flag, cat);
     out.push(mk(cat, {
       id: `country/${ch.flag}`, part: 'country', path: ['country'], label: ch.name, norads: [...it.norads], names: namesOf(it.names),
-      hover: `${ch.name}: ${it.rows.map((r) => r.label).join(', ')}`, colourKinds: COOL_KINDS, flag: countryFlag(country.code),
+      hover: `${ch.name}: ${it.rows.map((r) => r.label).join(', ')}`, colourKinds: COOL_KINDS, flag: countryFlag('flagCode' in country ? country.flagCode : country.code),
     }));
   }
 

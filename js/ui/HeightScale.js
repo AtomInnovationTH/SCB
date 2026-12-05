@@ -77,9 +77,10 @@ function rowDetail(row) {
  * @param {object} reg a FieldRegistry (or anything with `isOn`, `fields`, `satellites`, `remainingCount`, `currentId`,
  *   `berthedSatellite`, `altitudeKm`)
  * @param {{open: boolean, rows: Array, focusId: (string|null)}|null} [list] the where-next list's state when it is open
+ * @param {{hideYou?: boolean}} [opts] hideYou: no "You" row (the You box is all off: Sky 57, Sky 60 fix 2)
  * @returns {ScaleItem[]} [] when the map is off
  */
-export function buildScaleChips(reg, list = null) {
+export function buildScaleChips(reg, list = null, opts = {}) {
   if (!reg || typeof reg.isOn !== 'function' || !reg.isOn() || typeof reg.fields !== 'function') return [];
   const open = !!(list && list.open);
   const byId = new Map();
@@ -116,7 +117,7 @@ export function buildScaleChips(reg, list = null) {
     });
   }
   const alt = typeof reg.altitudeKm === 'function' ? reg.altitudeKm() : null;
-  if (Number.isFinite(alt)) {
+  if (Number.isFinite(alt) && !opts.hideYou) {
     items.push({ kind: 'you', id: 'you', rowId: null, altKm: alt, here: true, cleared: false, text: `You ${DOT} ${kmText(alt)}`, detail: '', selectable: false, focused: false });
   }
   const rank = (i) => (i.kind === 'you' ? 1 : 0);
@@ -281,6 +282,7 @@ export class HeightScale {
    * "Where next?" choice is open: with it closed nothing is computed and the column stays hidden. Map off = nothing built.
    * @param {object} [ctx]
    * @param {{x: number, y: number, visible?: boolean}|null} [ctx.shipPx] her ship marker's screen position
+   * @param {boolean} [ctx.hideYou] the You box is all off: no "You" row
    * @param {number} [ctx.viewW] @param {number} [ctx.viewH]   viewport (default: the window's)
    * @param {function} [ctx.rects]   () => the HUD panels' rects, read about every RECTS_MS (NavcomFloor.hudPanelRects)
    * @returns {{items: ScaleItem[], left: number, top: number, side: string}|null}
@@ -288,9 +290,9 @@ export class HeightScale {
   render(ctx = {}) {
     if (this._disposed) return null;
     if (!this._choiceOpen()) { this._items = []; if (this._root) this._root.style.display = 'none'; return null; }
+    this._lastView = ctx;   // before _compute: it reads ctx.hideYou
     const items = this._compute();
     if (!items.length) { this._items = []; if (this._root) this._root.style.display = 'none'; return null; }
-    this._lastView = ctx;
     this._items = items;
     this._ensureRoot();
     if (!this._root) return { items, left: 0, top: 0, side: 'right' };
@@ -338,7 +340,7 @@ export class HeightScale {
     if (!reg) return [];
     let list = null;
     try { list = this._listState(); } catch (_e) { list = null; }
-    try { return buildScaleChips(reg, list); } catch (_e) { return []; }
+    try { return buildScaleChips(reg, list, { hideYou: !!(this._lastView && this._lastView.hideYou) }); } catch (_e) { return []; }
   }
 
   /** @private the list's focus moved (or a pick put the rows back): repaint the chips now, not next frame. */

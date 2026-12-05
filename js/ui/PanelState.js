@@ -7,7 +7,7 @@
  *   lit     the lit colour boxes in the order they were ticked (first ticked wins a dot that two boxes light), each with its colour `c`, kept while on;
  *   memory  what a top box (or an opener) turned off, so turning it on brings back exactly that (kinds, lit boxes with their colours and their place `i` in
  *           the tick order, "with ..." boxes);
- *   also    the plain "with dead ones" / "with rocket stages" / "with debris" boxes;
+ *   also    the plain "with dead ones" and "with its stages and debris" boxes (the last is ONE tick that sets `stages` and `debris` together, Sky 57 B4);
  *   slYear  the Starlink "Launched by" year (null = all), slPlan the filing Planned draws (null = the first);
  *   open    the opened openers (the card draws them; here only saved).
  * The hidden kinds of the key (the layer's `setKindHidden`) and the military mark are the layer's: the functions that change them take the hidden
@@ -16,7 +16,7 @@
  * @module ui/PanelState
  */
 
-import { GROUP_COLOURS, isStarlink, fmtInt } from './HighlightItems.js';
+import { GROUP_COLOURS, isStarlink, fmtInt, countryBoxFlag } from './HighlightItems.js';
 import { classifyStarlink } from '../systems/StarlinkLayers.js';
 
 /**
@@ -215,7 +215,7 @@ export function partOn(state, id, ctx) {
   const light = (box) => { if (box) next = tick(next, box, ctx.boxes); };
   if (id === 'famous') light(by.get('famous'));
   else if (id === 'country') {
-    const lang = ctx.languageFlag;
+    const lang = countryBoxFlag(ctx.languageFlag);   // a language whose country is under Other lights Other (Sky 57 B5)
     light(lang && lang !== 'USA' && by.get(`country/${lang}`) ? by.get(`country/${lang}`) : by.get('country/USA'));
   } else if (!OPENER_KINDS[id] && id !== 'by-mission') {
     for (const b of scopeBoxes(ctx.boxes, id)) light(b);
@@ -248,10 +248,10 @@ export function compose(boxes, state, o = {}) {
     const innerNorads = new Set();
     for (const [k, g] of (box.inner || []).entries()) {
       for (const n of g.norads) innerNorads.add(n);
-      groups.push({ id: `${box.id}/inner${k}`, color: g.color, norads: [...g.norads], kinds: [...box.colourKinds], rings: box.rings, showHidden: preview });
+      groups.push({ id: `${box.id}/inner${k}`, label: box.label, color: g.color, norads: [...g.norads], kinds: [...box.colourKinds], rings: box.rings, showHidden: preview });
     }
     const own = innerNorads.size ? box.norads.filter((n) => !innerNorads.has(n)) : [...box.norads];
-    if (own.length > 0) groups.push({ id: preview ? `${box.id}:preview` : box.id, color: c, norads: own, kinds: [...box.colourKinds], rings: box.rings, showHidden: preview });
+    if (own.length > 0) groups.push({ id: preview ? `${box.id}:preview` : box.id, label: box.label, color: c, norads: own, kinds: [...box.colourKinds], rings: box.rings, showHidden: preview });   // `label` names the group's rings on hover and tap (Sky 57 B6)
     for (const n of box.norads) norads.add(n);
     for (const [n, label] of box.names) if (!names.has(n)) names.set(n, label);
     if (box.rims) { for (const r of box.rims.rings || []) rings.push(r); for (const b of box.rims.bands || []) bands.push(b); }
@@ -276,7 +276,8 @@ export function compose(boxes, state, o = {}) {
  */
 export function firstVisit(hl, languageFlag, boxes) {
   const by = boxById(boxes);
-  const box = (languageFlag && languageFlag !== 'USA' && by.get(`country/${languageFlag}`)) || by.get('famous');
+  const lang = countryBoxFlag(languageFlag);   // Spanish or Portuguese: Other (Sky 57 B5)
+  const box = (lang && lang !== 'USA' && by.get(`country/${lang}`)) || by.get('famous');
   return box ? tick(emptyState(), box, boxes) : emptyState();
 }
 
@@ -287,6 +288,9 @@ export function serialise(state) {
 
 /** The valid entries of a saved lit list; with `at`, a memory entry also keeps `i`, the place it had in the tick order. */
 const cleanLit = (list, at = false) => (Array.isArray(list) ? list.filter((e) => e && typeof e.id === 'string' && typeof e.c === 'string' && HEX.test(e.c)).map((e) => (at && Number.isInteger(e.i) && e.i >= 0 ? { id: e.id, c: e.c, i: e.i } : { id: e.id, c: e.c })) : []);
+/** Saved ids of the two country rows that left (Sky 57 B5: Spain and Brazil are inside Other now) read as Other's. */
+const MOVED_BOXES = { 'country/ESP': 'country/OTH', 'country/BRA': 'country/OTH' };
+const moved = (list) => list.map((e) => (MOVED_BOXES[e.id] ? { ...e, id: MOVED_BOXES[e.id] } : e));
 const dedupe = (list) => { const seen = new Set(); return list.filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true))); };
 
 /**
@@ -299,16 +303,18 @@ export function parse(text, boxes) {
   try { j = JSON.parse(text); } catch (_) { return null; }
   if (!j || typeof j !== 'object' || j.v !== 1) return null;
   const s = emptyState();
-  s.lit = dedupe(cleanLit(j.lit));
+  s.lit = dedupe(moved(cleanLit(j.lit)));
   if (j.memory && typeof j.memory === 'object') {
     for (const [k, m] of Object.entries(j.memory)) {
       if (!m || typeof m !== 'object') continue;
       const also = {};
       if (m.also && typeof m.also === 'object') for (const key of ['dead', 'stages', 'debris']) if (m.also[key] === true) also[key] = true;
-      s.memory[k] = { kinds: Array.isArray(m.kinds) ? m.kinds.filter((x) => typeof x === 'string') : [], lit: dedupe(cleanLit(m.lit, true)), also };
+
+      s.memory[k] = { kinds: Array.isArray(m.kinds) ? m.kinds.filter((x) => typeof x === 'string') : [], lit: dedupe(moved(cleanLit(m.lit, true))), also };
     }
   }
   if (j.also && typeof j.also === 'object') for (const key of ['dead', 'stages', 'debris']) s.also[key] = j.also[key] === true;
+  if (s.also.stages || s.also.debris) { s.also.stages = true; s.also.debris = true; }   // one tick (Sky 57 B4): a saved state with either on reads as on, both
   s.slYear = Number.isFinite(j.slYear) ? j.slYear : null;
   s.slPlan = typeof j.slPlan === 'string' ? j.slPlan : null;
   s.open = Array.isArray(j.open) ? j.open.filter((x) => typeof x === 'string') : [];

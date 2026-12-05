@@ -10,9 +10,11 @@
  *   - WIREFRAME DENSITY SHELLS: 2–3 translucent rings in the player's orbital plane at the FieldRiskModel sampling
  *     radii, each labelled with its zone and opacity-weighted by its measured shell density.
  *   - ROUTE MAP (DECISIONS §128, from `camera.mapFromU` = 2 u = 200 km from her ship out): every field and resupply satellite as an arc at its
- *     height in her orbit plane (Earth-centred), one label each ("525 km · 7 pieces", "350 km · you are here", "resupply satellite · 500 km"),
- *     a hollow dot per piece on another field's arc (its place is found when she arrives), one filled dot per satellite and one legend
- *     line. From there on the density-shell labels and the insertion trajectories are hidden. `render()` returns it as `map`.
+ *     height in her orbit plane (Earth-centred), one label each ("525 km", "350 km · you are here · 4 found", "resupply satellite · 500 km"),
+ *     a hollow dot per piece on another field's arc (its place is found when she arrives), one filled dot per satellite (the legend line
+ *     is off, `MAP_LEGEND_SHOWN`). From there on the density-shell labels and the insertion trajectories are hidden, the arrival points too except one she
+ *     PICKED (Sky 57 A1: its tag stays pinned to its place), and ONE still line sits under her ship ("Here: crowded" / "busy" / "quiet",
+ *     from her local density, placed from her ship's screen point every frame). `render()` returns it as `map`.
  *   - INSERTION POINTS (when a target cluster is set): the InsertionPlanner's edge/mid/core candidates with
  *     risk-coloured trajectories, a VisualLaw gradient (INFO cyan at risk 0 → THREAT red-orange at risk 1) double-encoded
  *     in line width; the SELECTED candidate reads SELECTION blue with a heavier ring (white is LABEL).
@@ -33,6 +35,7 @@ import { FloorContract } from '../core/FloorContract.js';
 import { Constants } from '../core/Constants.js';
 import { mono } from '../core/Typeface.js';
 import { lerp } from '../core/MathUtil.js';
+import { localDensity } from '../entities/FieldRiskModel.js';
 import { placeBox, textWidth, clipOutRects, rectsKey, sharedHudKeepOut, publishArcLabelBoxes } from './HudKeepOut.js';
 
 /** Value-marker radius band (px): radius = MIN + (MAX−MIN)·√(min(1, pts/REF)); √ keeps mid-value targets distinguishable. */
@@ -64,6 +67,10 @@ export const MAP_FADE_U = 2.5;
 /** A hollow dot (a piece whose place is found when she arrives): diameter and spacing in px (coordinator's call). */
 export const MAP_DOT_PX = 4;
 export const MAP_DOT_GAP_PX = 8;
+/** At most this many dots per field (more pieces: the label says "N pieces" again, as the dots are no longer the whole count). */
+export const MAP_DOTS_MAX = 12;
+/** Is the legend line drawn? No since Sky 57 A5 (owner's pick 2026-12-05: no colour key on floor 3; C8: this is the only legend there). The ONE switch. */
+export const MAP_LEGEND_SHOWN = false;
 /** The one legend line under the arc labels: what the hollow dots are. The canvas takes no pointer events, so no hover text. */
 export const MAP_LEGEND = '\u25cb a piece: its place is found when she arrives';
 /** Arc label line height (px) and the screen margin kept clear at the view's right edge. */
@@ -73,12 +80,30 @@ const MAP_LABEL_PX = 10;
 const MAP_EDGE_PX = 14;
 /** Chord error allowed when sampling an arc (px): the step in angle follows from the camera distance. */
 const MAP_SAG_PX = 0.5;
+/** Arc sampling (Sky 57 A4): the widest angular step (rad), the most samples either side of her ship, and the halvings that find where an arc's visibility ends. */
+const MAP_STEP_MAX = 0.05;
+const MAP_N_MAX = 600;
+const MAP_EDGE_ITERS = 12;
 /** "You are here" shows on an arc only while her real height is within this many km of it: on a trip the registry's field stays the one
  *  she left until she arrives, and no arc says "you are here" in between. */
 export const MAP_HERE_KM = 5;
 /** The cached map is rebuilt when a probe point moves more than this on screen (px), or her height changes by this many km. */
 const MAP_CACHE_PX = 1;
 const MAP_CACHE_KM = 0.5;
+
+/**
+ * The one still line at her ship on the route map (Sky 57 A1, plan C5; the three words and their thresholds are ours): her local
+ * density (`localDensity` of the shell counts round her ship, the number the old tag's "~N/min" came from) in a plain word.
+ * A word changes at its threshold only once the density is HERE_HYSTERESIS past it, so a value sitting on a threshold cannot flicker.
+ * The line sits below her marker, outside her keep-out box, and its text is the same for as long as the shells are (they refresh at 2 Hz).
+ */
+export const HERE_WORDS = Object.freeze({ crowded: 'Here: crowded', busy: 'Here: busy', quiet: 'Here: quiet' });
+export const HERE_CROWDED_MIN = 0.6;
+export const HERE_BUSY_MIN = 0.25;
+export const HERE_HYSTERESIS = 0.05;
+/** The line's top edge below her marker's centre (px) and its box height: clear of her 40 x 28 keep-out box (RouteMap SHIP_BOX_HALF_H_PX 14). */
+const HERE_LINE_TOP_PX = 16;
+const HERE_LINE_H_PX = 13;
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -96,6 +121,26 @@ export class ProxOverlay {
     this._built = false;
     this._visible = false;
     this._mapCache = null;     // the route map's last build: {key, probes:[{w, x, y}], map} (see _cachedMap)
+    this._hereWord = null;     // the word of the still line at her ship now (hysteresis memory)
+    this._pin = null;          // Sky 59 fix 2: the picked point on the map: {zone, src:{x,y,z}, off:{x,y,z}} (see `_pinnedPos`)
+  }
+
+  /**
+   * Sky 59 fix 2: where the PICKED arrival point stands on the route map this frame. The plan is re-read every 500 ms and each read places the
+   * point about the same way from her ship (it lies on the line from the field's centre toward her), while the camera follows her every frame:
+   * a point held fixed in space slid 27 px x 4 then snapped back. So between two reads the point keeps its offset from HER ship (it moves
+   * with her, as the still line does); a new read (the plan's position changed) takes the new offset, which differs from the old by a sliver.
+   * @param {{zone:string,pos:{x,y,z}}} c @param {{x,y,z}|null} ship
+   * @returns {{x:number,y:number,z:number}}
+   */
+  _pinnedPos(c, ship) {
+    if (!ship) { this._pin = null; return c.pos; }
+    const p = c.pos, k = this._pin;
+    if (!k || k.zone !== c.zone || k.src.x !== p.x || k.src.y !== p.y || k.src.z !== p.z) {
+      this._pin = { zone: c.zone, src: { x: p.x, y: p.y, z: p.z }, off: { x: p.x - ship.x, y: p.y - ship.y, z: p.z - ship.z } };
+    }
+    const o = this._pin.off;
+    return { x: ship.x + o.x, y: ship.y + o.y, z: ship.z + o.z };
   }
 
   isVisible() { return this._visible; }
@@ -200,14 +245,34 @@ export class ProxOverlay {
     return clamp01((distU - MAP_FROM_U) / MAP_FADE_U);
   }
 
-  /** The words of a field's or satellite's label (the route map). Pure; `found` is only given for her own field. */
+  /**
+   * The word of the still line at her ship: 'crowded' / 'busy' / 'quiet' from her local density ∈ [0,1]. `prev` (the word shown now)
+   * only changes once the density is HERE_HYSTERESIS past the threshold, so a density sitting on one cannot flicker.
+   * @param {number} density01 @param {('crowded'|'busy'|'quiet'|null)} [prev]
+   * @returns {'crowded'|'busy'|'quiet'}
+   */
+  static hereWord(density01, prev = null) {
+    const d = clamp01(density01 || 0);
+    const h = HERE_HYSTERESIS;
+    const crowdedAt = prev === 'crowded' ? HERE_CROWDED_MIN - h : prev === 'busy' || prev === 'quiet' ? HERE_CROWDED_MIN + h : HERE_CROWDED_MIN;
+    if (d >= crowdedAt) return 'crowded';
+    const busyAt = prev === 'busy' ? HERE_BUSY_MIN - h : prev === 'quiet' ? HERE_BUSY_MIN + h : HERE_BUSY_MIN;
+    return d >= busyAt ? 'busy' : 'quiet';
+  }
+
+  /**
+   * The words of a field's or satellite's label (the route map). Pure; `found` is only given for her own field.
+   * Sky 57 A5 (owner's pick 2026-12-05): a field's label is its height ("750 km"); the dots say how many pieces, so the words "N pieces" and
+   * "high field" are gone. Exceptions: more than MAP_DOTS_MAX pieces (the dot row is not the whole truth: "N pieces" again) and none left
+   * ("no pieces left": a missing dot row alone would read as unscanned). Her own field keeps "you are here" and her count.
+   */
   static arcLabel(item, { here = false, found = null } = {}) {
     const km = `${Math.round(item.altKm)} km`;
     if (item.kind === 'sat') return `resupply satellite \u00b7 ${km}${here ? ' \u00b7 you are here' : ''}`;
     if (here) return `${km} \u00b7 you are here${found != null ? ` \u00b7 ${found} found` : ''}`;
     const n = Math.max(0, item.pieces | 0);
-    const pieces = n > 0 ? `${n} ${n === 1 ? 'piece' : 'pieces'}` : 'no pieces left';
-    return item.kind === 'high' ? `${km} \u00b7 high field \u00b7 ${pieces}` : `${km} \u00b7 ${pieces}`;
+    if (n > MAP_DOTS_MAX) return `${km} \u00b7 ${n} pieces`;
+    return n > 0 ? km : `${km} \u00b7 no pieces left`;
   }
 
   /**
@@ -229,6 +294,65 @@ export class ProxOverlay {
   }
 
   /**
+   * Is the point behind the globe from the camera? The camera-to-point segment enters Earth's sphere (radius `Constants.EARTH_RADIUS`, centre
+   * the origin) before it reaches the point (the test RealSkyLayer uses for its dots). No camera: nothing is hidden. Pure.
+   * @param {{x,y,z}|null} cam @param {{x,y,z}} p @returns {boolean}
+   */
+  static hiddenByEarth(cam, p) {
+    if (!cam) return false;
+    const dx = p.x - cam.x, dy = p.y - cam.y, dz = p.z - cam.z;
+    const a = dx * dx + dy * dy + dz * dz;
+    if (a < 1e-12) return false;
+    const b = 2 * (cam.x * dx + cam.y * dy + cam.z * dz);
+    const c = cam.x * cam.x + cam.y * cam.y + cam.z * cam.z - Constants.EARTH_RADIUS * Constants.EARTH_RADIUS;
+    const disc = b * b - 4 * a * c;
+    if (disc <= 0) return false;
+    const t1 = (-b - Math.sqrt(disc)) / (2 * a);
+    return t1 > 0 && t1 < 1;
+  }
+
+  /**
+   * The runs of an arc to stroke: consecutive visible samples, each run extended to the exact place its visibility ends - the camera's
+   * plane or Earth's limb - found by bisecting the angle (the stroke used to drop the segment that crossed the plane, so a band stopped a
+   * sample short of the screen's edge: 35 px at 8 u). `pts` are the 2n + 1 samples from -half to +half; `at(th)` is the projected point at
+   * angle th, or null when it is not visible. Pure over `at`.
+   * @returns {Array<Array<{x:number,y:number,visible:true}>>}
+   */
+  static arcRuns(pts, at, half, n) {
+    const runs = [];
+    let run = null;
+    const angle = (i) => ((i - n) / n) * half;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (p.visible) {
+        if (!run) {
+          run = [];
+          if (i > 0) { const e = ProxOverlay._edge(at, angle(i), angle(i - 1)); if (e) run.push(e); }
+        }
+        run.push({ x: p.x, y: p.y, visible: true });
+      } else if (run) {
+        const e = ProxOverlay._edge(at, angle(i - 1), angle(i));
+        if (e) run.push(e);
+        runs.push(run);
+        run = null;
+      }
+    }
+    if (run) runs.push(run);
+    return runs;
+  }
+
+  /** @private The last visible point between a visible angle `vis` and an invisible one `hid` (bisection, MAP_EDGE_ITERS halvings). */
+  static _edge(at, vis, hid) {
+    let a = vis, b = hid, best = null;
+    for (let k = 0; k < MAP_EDGE_ITERS; k++) {
+      const m = (a + b) / 2;
+      const p = at(m);
+      if (p) { a = m; best = p; } else b = m;
+    }
+    return best;
+  }
+
+  /**
    * One frame of the route map's arcs and dots (see MAP_FROM_U). Pure over its inputs and the projector.
    * @param {{x,y,z}} shipPos
    * @param {{x,y,z}|null} shipVel
@@ -239,9 +363,10 @@ export class ProxOverlay {
    * @param {(pos:{x,y,z}) => {x,y,visible}} proj
    * @param {{viewW:number, viewH:number}} view
    * @param {Array<{l,t,r,b}>|null} [keepOut] the HUD panels' rectangles (HudKeepOut): no label or legend line lies on one
+   * @param {{x,y,z}|null} [camPos] the camera's place: the part of an arc the globe hides from it is not drawn (null: nothing is hidden)
    * @private
    */
-  static _buildMap(shipPos, shipVel, distU, fieldMap, found, proj, view, keepOut = null) {
+  static _buildMap(shipPos, shipVel, distU, fieldMap, found, proj, view, keepOut = null, camPos = null) {
     const basis = ProxOverlay.planeBasis(shipPos, shipVel);
     const shipR = Math.hypot(shipPos.x, shipPos.y, shipPos.z);
     const herKm = (shipR - Constants.EARTH_RADIUS) * 100;
@@ -258,15 +383,28 @@ export class ProxOverlay {
     const arcs = [];
     for (const it of items) {
       const r = Constants.EARTH_RADIUS + it.altKm / 100;
-      const half = Math.min(Math.PI, 1.7 * distU / r + 0.05);
-      const step = Math.min(0.05, Math.sqrt(8 * MAP_SAG_PX * pxU / r));
-      const n = Math.max(4, Math.ceil(half / Math.max(step, 1e-4)));
-      const pts = ProxOverlay.arcPoints(r, basis, half, n).map((q) => proj(q) || { x: 0, y: 0, visible: false });
+      // Sky 57 A4 (plan C9: the owner's "bands full length"): the whole circle, half = PI, the half the globe hides cut at its limb
+      // (`hiddenByEarth`). Before, 1.7 distU / r + 0.05 rad either side: the band stopped on the screen from a slant view.
+      const half = Math.PI;
+      const step = Math.min(MAP_STEP_MAX, Math.sqrt(8 * MAP_SAG_PX * pxU / r));
+      const n = Math.min(MAP_N_MAX, Math.max(4, Math.ceil(half / Math.max(step, 1e-4))));
+      const wpts = ProxOverlay.arcPoints(r, basis, half, n);
+      const pts = wpts.map((q) => {
+        const p = proj(q) || { x: 0, y: 0, visible: false };
+        if (p.visible && ProxOverlay.hiddenByEarth(camPos, q)) return { x: p.x, y: p.y, visible: false };
+        return p;
+      });
+      const runs = ProxOverlay.arcRuns(pts, (th) => {
+        const c = Math.cos(th) * r, sn = Math.sin(th) * r;
+        const q = { x: c * basis.e1.x + sn * basis.e2.x, y: c * basis.e1.y + sn * basis.e2.y, z: c * basis.e1.z + sn * basis.e2.z };
+        const p = proj(q);
+        return (p && p.visible && !ProxOverlay.hiddenByEarth(camPos, q)) ? { x: p.x, y: p.y, visible: true } : null;
+      }, half, n);
       const here = it.id != null && it.id === fieldMap.hereId && Math.abs(it.altKm - herKm) <= MAP_HERE_KM;
       const labelText = ProxOverlay.arcLabel(it, { here, found: (here && it.kind !== 'sat') ? found : null });
       arcs.push({
         id: it.id, kind: it.kind, altKm: it.altKm, radiusU: r, here, pieces: it.pieces,
-        labelText, label: null, anchor: null, labelBox: null, pts, dots: [],
+        labelText, label: null, anchor: null, labelBox: null, pts, runs, dots: [],
       });
     }
     // Dots: where her ship's own direction crosses each arc (index n, the middle sample). A hollow dot per piece on another
@@ -284,7 +422,7 @@ export class ProxOverlay {
       if (a.kind === 'sat') {
         a.dots.push({ x: p0.x, y: p0.y, visible: true, filled: true });
       } else if (!a.here && a.pieces > 0) {
-        const k = Math.min(a.pieces, 12);
+        const k = Math.min(a.pieces, MAP_DOTS_MAX);
         for (let i = 0; i < k; i++) {
           const o = (i - (k - 1) / 2) * MAP_DOT_GAP_PX;
           a.dots.push({ x: p0.x + tx * o, y: p0.y + ty * o, visible: true, filled: false });
@@ -299,6 +437,10 @@ export class ProxOverlay {
     const font = MAP_LABEL_PX;
     const order = arcs.slice().sort((a, b) => Math.abs(a.altKm - herKm) - Math.abs(b.altKm - herKm));
     const boxes = [];
+    // The still line at her ship is placed first: no label lies on it (its box is the widest of its three words, so a changed word moves nothing).
+    const shipPt = proj(shipPos);
+    const lineBox = (shipPt && shipPt.visible) ? ProxOverlay.hereLineBox(shipPt, font) : null;
+    if (lineBox) boxes.push(lineBox);
     for (const a of order) {
       const w = textWidth(a.labelText, font);
       const cands = a.pts.filter((p) => p.visible && p.x <= maxX && p.x >= 0 && p.y >= 0 && p.y <= view.viewH).sort((p, q) => q.x - p.x);
@@ -314,7 +456,7 @@ export class ProxOverlay {
     }
     // The legend line: under the labels, the same rule (rows downwards, each from the right edge inwards).
     let legend = null;
-    if (hollow) {
+    if (hollow && MAP_LEGEND_SHOWN) {
       const low = boxes.reduce((m, b) => Math.max(m, b.b), view.viewH * 0.4);
       const lw = textWidth(MAP_LEGEND, font);
       const cands = [];
@@ -325,7 +467,13 @@ export class ProxOverlay {
       });
       if (hit) legend = { text: MAP_LEGEND, x: hit.cand.x, y: hit.cand.y, box: hit.box };
     }
-    return { distU, arcs, legend };
+    return { distU, arcs, legend, shipLineBox: lineBox };
+  }
+
+  /** The box of the still line below her marker at screen point `p`: centred on it, the width of the widest of the three words. */
+  static hereLineBox(p, font = MAP_LABEL_PX) {
+    const w = Math.max(...Object.values(HERE_WORDS).map((t) => textWidth(t, font)));
+    return { l: p.x - w / 2, r: p.x + w / 2, t: p.y + HERE_LINE_TOP_PX, b: p.y + HERE_LINE_TOP_PX + HERE_LINE_H_PX };
   }
 
   /**
@@ -353,7 +501,7 @@ export class ProxOverlay {
       }
       if (same) return c.map;
     }
-    const map = ProxOverlay._buildMap(frame.shipPos, frame.shipVel || null, distU, frame.fieldMap, found, proj, view, keepOut);
+    const map = ProxOverlay._buildMap(frame.shipPos, frame.shipVel || null, distU, frame.fieldMap, found, proj, view, keepOut, frame.cameraPos || null);
     const { e1, e2 } = ProxOverlay.planeBasis(frame.shipPos, frame.shipVel || null);
     const s = frame.shipPos;
     const probes = [s, { x: s.x + e1.x * distU, y: s.y + e1.y * distU, z: s.z + e1.z * distU },
@@ -479,18 +627,26 @@ export class ProxOverlay {
     }
 
     let insertion = null;
+    let pinnedNow = false;
     const cands = frame.insertion && Array.isArray(frame.insertion.candidates)
       ? frame.insertion.candidates : null;
     if (cands && cands.length) {
       const sel = frame.insertion.selectedIndex | 0;
+      const picked = Number.isInteger(frame.insertion.pickedIndex) ? frame.insertion.pickedIndex : -1;
       const points = [];
       const trajectories = [];
       for (let i = 0; i < cands.length; i++) {
         const c = cands[i];
         if (!c || !c.pos) continue;
+        // Sky 57 A1: on the route map the arrival points are not drawn at all, except the one she PICKED (cycled or tapped to), pinned to
+        // its own place. The default point sits ~1 km from her ship, so from far out its ring and tag lay on her arrow and, as the plan is
+        // re-read every 500 ms while the camera follows her, slid along 4 steps and snapped back.
+        if (mapOn && i !== picked) continue;
         const selected = i === sel;
         const risk01 = clamp01(c.riskScore || 0);
-        const p = proj(c.pos) || { x: 0, y: 0, visible: false };
+        const pin = mapOn && i === picked;
+        if (pin) pinnedNow = true;
+        const p = proj(pin ? this._pinnedPos(c, frame.shipPos) : c.pos) || { x: 0, y: 0, visible: false };
         const riskPct = Math.round(risk01 * 100);
         const rate = Number.isFinite(c.estScavengeRate) ? c.estScavengeRate.toFixed(1) : '\u2014';
         const dv = Number.isFinite(c.dvEstimate) ? `${Math.round(c.dvEstimate)} m/s` : '\u2014';
@@ -526,11 +682,22 @@ export class ProxOverlay {
       // The panels' rectangles (frame.keepOut, else the page's HUD reader): no label lies on one, and the arcs pass behind them.
       const keepOut = Array.isArray(frame.keepOut) ? frame.keepOut : sharedHudKeepOut().rects();
       map = this._cachedMap(frame, distU, proj, view, keepOut);
-      map = { ...map, alpha: mapAlpha, clip: keepOut };
+      // The still line at her ship (A1): its place is read from her ship's screen point every frame (so it cannot slide); its word from her
+      // local density, which only the 2 Hz refresh changes. No shell counts: no line.
+      let shipLine = null;
+      if (ship && ship.visible && Array.isArray(frame.shells) && frame.shells.length) {
+        this._hereWord = ProxOverlay.hereWord(localDensity(frame.shells), this._hereWord);
+        shipLine = { text: HERE_WORDS[this._hereWord], x: ship.x, y: ship.y + HERE_LINE_TOP_PX + HERE_LINE_H_PX - 3, color: VisualLaw.COLORS.INFO };
+      } else {
+        this._hereWord = null;
+      }
+      map = { ...map, alpha: mapAlpha, clip: keepOut, shipLine };
     }
+    if (!map) this._hereWord = null;
+    if (!pinnedNow) this._pin = null;   // off the map, or nothing picked: the next pick pins afresh
 
     // The route map's labels on the other canvas keep clear of these (RouteMap asks `arcLabelBoxes()`).
-    publishArcLabelBoxes(map ? map.arcs.filter((a) => a.labelBox).map((a) => a.labelBox).concat(map.legend ? [map.legend.box] : []) : []);
+    publishArcLabelBoxes(map ? map.arcs.filter((a) => a.labelBox).map((a) => a.labelBox).concat(map.legend ? [map.legend.box] : [], map.shipLine && map.shipLineBox ? [map.shipLineBox] : []) : []);
     const out = { markers, ship, shells, insertion, map };
     this._paint(out);
     return out;
@@ -647,7 +814,7 @@ export class ProxOverlay {
       g.strokeStyle = a.here ? VisualLaw.COLORS.PLAYER : VisualLaw.COLORS.INFO;
       g.globalAlpha = (a.here ? 0.6 : 0.38) * a0;
       g.setLineDash && g.setLineDash(a.kind === 'sat' ? [5, 4] : []);
-      this._strokePolyline(g, a.pts, true);
+      for (const run of (a.runs || [a.pts])) this._strokePolyline(g, run, true);
     }
     g.setLineDash && g.setLineDash([]);
     for (const a of map.arcs) {
@@ -677,6 +844,12 @@ export class ProxOverlay {
       g.fillStyle = VisualLaw.COLORS.INFO;
       g.textAlign = 'right';
       g.fillText(map.legend.text, map.legend.x, map.legend.y);
+    }
+    if (map.shipLine) {
+      g.globalAlpha = 0.85 * a0;
+      g.fillStyle = map.shipLine.color;
+      g.textAlign = 'center';
+      g.fillText(map.shipLine.text, map.shipLine.x, map.shipLine.y);
     }
     g.globalAlpha = 1;
   }

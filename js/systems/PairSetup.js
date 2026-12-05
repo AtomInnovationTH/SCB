@@ -659,7 +659,7 @@ export class PairSetup {
     o.said = true;
     this._said.set(o.key, this._clock);
     this._lastSaid = this._clock;
-    eventBus.emit(Events.COMMS_MESSAGE, { text: setupOfferLine(o), priority: 'info', source: 'HOUSTON', _keep: true });
+    eventBus.emit(Events.COMMS_MESSAGE, { text: setupOfferLine(o), priority: 'info', source: 'HOUSTON', _keep: true, _floor3: true });   // Sky 57 plan C1: floor 3's quiet radio still shows this line (it asks for a key)
   }
 
   _stillOk(o) { return !!o && this._ap._pairPieceOk(o.pieceA) && this._ap._pairPieceOk(o.pieceB) && !o.pieceA._captured && !o.pieceB._captured; }
@@ -671,11 +671,11 @@ export class PairSetup {
   accept() {
     const o = this._offer;
     if (this._burn) return false;
-    if (!o) { eventBus.emit(Events.COMMS_MESSAGE, { text: setupNoneLine(), priority: 'info', source: 'HOUSTON' }); return false; }
+    if (!o) { eventBus.emit(Events.COMMS_MESSAGE, { text: setupNoneLine(), priority: 'info', source: 'HOUSTON', _floor3: true }); return false; }   // Sky 59 fix 1: every pair-setup line shows on floor 3 (she pressed the key)
     const plan = this._planPair(o.idA, o.idB, PAIR_SETUP.WINDOWS_S);
     if (!plan) {
       this._offer = null;
-      eventBus.emit(Events.COMMS_MESSAGE, { text: setupRefusedLine('the pieces have moved out of line; a new setup is offered if one fits'), priority: 'info', source: 'HOUSTON' });
+      eventBus.emit(Events.COMMS_MESSAGE, { text: setupRefusedLine('the pieces have moved out of line; a new setup is offered if one fits'), priority: 'info', source: 'HOUSTON', _floor3: true });
       return false;
     }
     const { ctx, c, pieces } = plan;
@@ -685,7 +685,7 @@ export class PairSetup {
       startClock: this._clock, startMs: this._now(), thrusting: false, off: c.off, s: c.s, dvPlanned: c.arcs.dv, rangeA: c.endRangeA, rangeB: c.endRangeB };
     this._offer = null;
     this._mark = null;
-    eventBus.emit(Events.COMMS_MESSAGE, { text: setupStartLine(so), priority: 'info', source: 'HOUSTON', _keep: true });
+    eventBus.emit(Events.COMMS_MESSAGE, { text: setupStartLine(so), priority: 'info', source: 'HOUSTON', _keep: true, _floor3: true });
     return true;
   }
 
@@ -779,7 +779,7 @@ export class PairSetup {
     this._burn = null;
     this._offer = null;
     this._lookClock = 0;
-    eventBus.emit(Events.COMMS_MESSAGE, { text: setupAbortLine(why), priority: 'info', source: 'HOUSTON', _keep: true });
+    eventBus.emit(Events.COMMS_MESSAGE, { text: setupAbortLine(why), priority: 'info', source: 'HOUSTON', _keep: true, _floor3: true });
   }
 
   /** @private does the game's own pair rule accept the two pieces from where she is NOW? Also their labels with today's distances.
@@ -802,7 +802,7 @@ export class PairSetup {
     this._lookClock = 0;
     this._said.set(b.key, this._clock);
     if (!inPosition) {
-      eventBus.emit(Events.COMMS_MESSAGE, { text: setupShortLine(), priority: 'info', source: 'HOUSTON', _keep: true });
+      eventBus.emit(Events.COMMS_MESSAGE, { text: setupShortLine(), priority: 'info', source: 'HOUSTON', _keep: true, _floor3: true });
       return;
     }
     // Hand her the existing pair offer's two inputs, as the player would: a daughter of the pair and piece A as the target;
@@ -813,7 +813,7 @@ export class PairSetup {
       if (sel !== b.armA && sel !== b.armB) am.selectArm(b.armA.index, { quiet: true });
     }
     if (ts && typeof ts.setTarget === 'function') { ts.setTarget(b.pieceA); this._mark = { pieceA: b.pieceA, pieceB: b.pieceB }; }
-    eventBus.emit(Events.COMMS_MESSAGE, { text: setupArriveLine(now), priority: 'info', source: 'HOUSTON', _keep: true });
+    eventBus.emit(Events.COMMS_MESSAGE, { text: setupArriveLine(now), priority: 'info', source: 'HOUSTON', _keep: true, _floor3: true });
   }
 }
 

@@ -63,8 +63,19 @@ export const LADDER_VIEW_VERSION = 1;
  *  10 — F4 hides the meters (vitals), the autopilot strip (copilot) and the daughter rows (arms) by default (owner
  *       2026-11-17, DECISIONS §74 row 1). A saved F4 row from before would keep the old panes shown.
  *  11 — NEXT is 'gone' on F4 by default (owner 2026-11-19, DECISIONS §78 row 11). A saved F4 row from before would keep it shown.
+ *  12 — F3 shows only what helps pick the trip (Sky 57, owner's pick 2026-12-05): the daughter rows (arms) and the autopilot strip
+ *       (copilot) are 'gone' by default, as are the floor-2 radio lines (comms: warnings only). A saved F3 row from before would keep them shown.
+ *       Only floor 3's defaults changed, so this bump resets ONLY the floor-3 room (`ROOMS_FLOOR_RESETS`, Sky 59 fix 4): a gen-11 store keeps
+ *       the player's floors 1, 2, 4 and 5. A bump with no entry there drops every room, as before.
  */
-export const ROOMS_GENERATION = 11;
+export const ROOMS_GENERATION = 12;
+
+/**
+ * Generation -> the floor ids whose saved room that bump resets (when ONLY those floors' defaults changed). A stored generation that is
+ * behind is walked up one bump at a time; a bump with no entry here drops every room (the old rule, and the safe one).
+ * @type {Record<number, string[]>}
+ */
+export const ROOMS_FLOOR_RESETS = { 12: ['3'] };
 
 export const DEFAULT_PANES = Object.freeze({ refit: false, library: false });
 
@@ -102,6 +113,21 @@ function _sanitizeRooms(snapshot) {
     floors[key] = out;
   }
   return { floors };
+}
+
+/**
+ * Carry a rooms snapshot saved under generation `fromGen` up to ROOMS_GENERATION: each bump on the way drops only the floors listed in
+ * ROOMS_FLOOR_RESETS; a bump with no entry (or a stamp that is absent / not behind) drops everything (null). Null too when no floor is left.
+ */
+function _carryRooms(rooms, fromGen) {
+  if (!rooms || !Number.isInteger(fromGen) || fromGen < 0 || fromGen > ROOMS_GENERATION) return null;
+  const floors = { ...rooms.floors };
+  for (let g = fromGen + 1; g <= ROOMS_GENERATION; g++) {
+    const reset = ROOMS_FLOOR_RESETS[g];
+    if (!reset) return null;
+    for (const id of reset) delete floors[id];
+  }
+  return Object.keys(floors).length ? { floors } : null;
 }
 
 /** Validate a panes object into `{ refit, library }` booleans. */
@@ -168,9 +194,10 @@ export class LadderViewStore {
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object') return;
-      // Rooms captured against an older DEFAULT_ROOMS generation are dropped
-      // (the new defaults must land); panes memory is generation-free.
-      this._rooms = (parsed.roomsGen === ROOMS_GENERATION) ? _sanitizeRooms(parsed.rooms) : null;
+      // Rooms captured against an older DEFAULT_ROOMS generation are carried up: the floors whose defaults changed are dropped (the new
+      // defaults must land), the others stay; a bump with no per-floor entry drops them all. Panes memory is generation-free.
+      const rooms = _sanitizeRooms(parsed.rooms);
+      this._rooms = (parsed.roomsGen === ROOMS_GENERATION) ? rooms : _carryRooms(rooms, parsed.roomsGen);
       this._panes = _sanitizePanes(parsed.panes);
       this._lastJson = this._serialize();
     } catch (_e) {

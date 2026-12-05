@@ -773,6 +773,22 @@ export class ClusterIcons {
     return out;
   }
 
+  /**
+   * Hide everything of hers (Sky 57, owner 12-04 "with the You box off nothing of hers shows"): marker, `You` word, tap box, edge arrow
+   * and her card. The next `renderShip` brings her back at once. A no-op before the first `renderShip` (nothing is built yet).
+   */
+  hideShip() {
+    this._closeShipCard();
+    if (!this._shipEl) return;
+    if (this._shipDisplay !== 'none') {
+      this._shipEl.style.display = 'none';
+      this._shipLabelEl.style.display = 'none';
+      this._shipHit.style.display = 'none';
+      this._shipDisplay = 'none';
+    }
+    if (this._shipArrowDisplay !== 'none') { this._shipArrowEl.style.display = 'none'; this._shipArrowDisplay = 'none'; }
+  }
+
   /** Remove the whole layer. */
   dispose() {
     this._closeShipCard();

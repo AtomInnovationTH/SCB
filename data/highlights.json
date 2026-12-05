@@ -94,11 +94,9 @@
     ]
   },
   "countries": {
-    "USA": { "code": "US", "name": "United States" },
+    "USA": { "code": "US", "name": "USA" },
     "THA": { "code": "T", "name": "Thailand" },
     "JPN": { "code": "J", "name": "Japan" },
-    "ESP": { "code": "E", "name": "Spain" },
-    "BRA": { "code": "BR", "name": "Brazil" },
     "IND": { "code": "IN", "name": "India" }
   },
   "names": {

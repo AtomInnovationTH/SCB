@@ -4722,11 +4722,11 @@ export class AutopilotSystem {
       const full = pairReadyLine(deg);
       const split = trainingSplit(full);
       if (!isTrainingNow()) {
-        eventBus.emit(Events.COMMS_MESSAGE, { text: full, priority: 'info', source: 'HOUSTON', _keep: true, _coach: true });
+        eventBus.emit(Events.COMMS_MESSAGE, { text: full, priority: 'info', source: 'HOUSTON', _keep: true, _coach: true, _floor3: true });   // Sky 59 fix 1: it asks for Q, so floor 3's quiet radio shows it
       } else {
-        if (split) eventBus.emit(Events.COMMS_MESSAGE, { text: split.report, priority: 'info', source: 'HOUSTON', _keep: true, _coach: true });
+        if (split) eventBus.emit(Events.COMMS_MESSAGE, { text: split.report, priority: 'info', source: 'HOUSTON', _keep: true, _coach: true, _floor3: true });
         eventBus.emit(Events.COMMS_MESSAGE, {
-          text: split ? split.ask : full, priority: 'info', source: 'HOUSTON', _keep: true, _coach: true,
+          text: split ? split.ask : full, priority: 'info', source: 'HOUSTON', _keep: true, _coach: true, _floor3: true,
           _kind: 'hint', _hintKey: 'Q',
           _hintStale: () => !this._pairOffer || this._pairOffer.key !== next.key,   // the offer is gone (fired, a piece went)
           // "the last N°" is the offer's CURRENT miss when the hint shows (the pair keeps turning while it waits)

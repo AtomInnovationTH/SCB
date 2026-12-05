@@ -81,7 +81,7 @@ function arcCentre(c) {
  * @param {Array<{incDeg:number, raanDeg:number, e:number, aKm:number, dRaanDegS?:number}>} members one per row, the node at ONE time (`dRaanDegS`, the
  *   node's drift in deg per second, is only averaged into each plane's `driftDegS` so a caller can advance the plane later)
  * @param {typeof RING_RULE} [rule]
- * @returns {{spread:boolean, planes:Array<{incDeg:number, raanDeg:number, aKm:number, n:number, driftDegS:number}>, circles:Array<{latDeg:number, heightKm:number, n:number}>}}
+ * @returns {{spread:boolean, planes:Array<{incDeg:number, raanDeg:number, aKm:number, n:number, driftDegS:number, e:number}>, circles:Array<{latDeg:number, heightKm:number, n:number, incDeg:number, e:number}>}}
  *   `planes` largest first (empty when `spread`); `circles` one per inclination band (draw it at +lat and -lat), largest first (empty unless `spread`)
  */
 export function ringRule(members, rule = RING_RULE) {
@@ -99,7 +99,7 @@ export function ringRule(members, rule = RING_RULE) {
       spread: false,
       planes: planes.slice(0, P.cap).map((x) => ({
         incDeg: mean(x.c.map((o) => o.incDeg)), raanDeg: arcCentre(x.c), aKm: mean(x.c.map((o) => o.aKm)), n: x.n,
-        driftDegS: mean(x.c.map((o) => o.dRaanDegS || 0)),
+        driftDegS: mean(x.c.map((o) => o.dRaanDegS || 0)), e: x.e,
       })),
       circles: [],
     };
@@ -116,6 +116,9 @@ export function ringRule(members, rule = RING_RULE) {
   return {
     spread: true,
     planes: [],
-    circles: keep.map((b) => ({ latDeg: fold(mean(b.map((o) => o.incDeg))), heightKm: mean(b.map((o) => o.aKm)) - GP_HEIGHT_RADIUS_KM, n: b.length })),
+    circles: keep.map((b) => ({
+      latDeg: fold(mean(b.map((o) => o.incDeg))), heightKm: mean(b.map((o) => o.aKm)) - GP_HEIGHT_RADIUS_KM, n: b.length,
+      incDeg: mean(b.map((o) => o.incDeg)), e: mean(b.map((o) => o.e)),   // the true tilt and the mean eccentricity: RingFacts tells the band's class by them (Sky 57 B6)
+    })),
   };
 }

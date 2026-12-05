@@ -1174,7 +1174,7 @@ let ladderSfx;
 // World→screen projector off the live ladder camera, for NavcomFloor's cluster icons and ship chevron;
 // |z| <= 1 keeps only points inside the camera near/far planes visible.
 const _navProjV = new THREE.Vector3();
-/** The reach bubble's projector: the caller refreshes the camera matrices ONCE, then every ring point skips the per-call refresh. */
+/** The batch projector: the caller refreshes the camera matrices ONCE (the reach bubble's 193 points; floor 3's route map and arcs), then every point skips the per-call refresh. */
 const _reachProject = (p) => navcomProject(p, true);
 function navcomProject(worldVec3, poseFresh) {
   const cam = cameraSystem && cameraSystem.camera;
@@ -2158,6 +2158,8 @@ async function init() {
   // switch, not a kind: the `-` steps reach them through the card's You box.
   {
     const redraw = () => realSkyCard.refreshKinds();
+    // The You box all off hides her marker, her word, her edge arrow and her card (Sky 57); one tick on any row brings her back the next frame.
+    navcomFloor.setShipShown(() => realSkyCard.youShown());
     realSkyCard.setYouSwitches({
       range: {
         isOn: () => navcomFloor.reachOrb.isEnabled(),
@@ -7792,7 +7794,11 @@ function updateCamera(dt, timestamp) {
       z: shipPos.z + (vel.z / vmag) * eps,
     });
     const shipAngleRad = Math.atan2(s1.y - s0.y, s1.x - s0.x);
-    proxNetFloor.update({ project: navcomProject, shipPos, shipAngleRad, cameraPos: (cameraSystem && cameraSystem.camera) ? cameraSystem.camera.position : null });
+    // Sky 59 fix 3: the camera's matrices are refreshed ONCE here, and the overlay (the route map's ~7,000 arc points at 3 u) projects
+    // through `_reachProject`, which skips the per-call refresh (0.97 ms -> 0.46 ms per arc rebuild at 3 u, measured).
+    const proxCam = cameraSystem && cameraSystem.camera;
+    if (proxCam) proxCam.updateMatrixWorld();
+    proxNetFloor.update({ project: proxCam ? _reachProject : navcomProject, shipPos, shipAngleRad, cameraPos: proxCam ? proxCam.position : null });
   }
 
   // The floor 3 route map (Sky 54): after the camera moved; shows only on floor 3 at `mapFromU` or farther, hides itself otherwise.
@@ -7802,7 +7808,7 @@ function updateCamera(dt, timestamp) {
         && gameState.isGameplay() && !(gameFlowManager && gameFlowManager.paused) && cameraSystem && cameraSystem.camera);
       if (rmOn) {
         cameraSystem.camera.updateMatrixWorld();
-        routeMap.update({ active: true, project: navcomProject, shipPos: player.getPosition(), shipVel: player.getVelocity(), camPos: cameraSystem.camera.position });
+        routeMap.update({ active: true, project: _reachProject, shipPos: player.getPosition(), shipVel: player.getVelocity(), camPos: cameraSystem.camera.position });   // the matrices were refreshed on the line above: no per-call refresh (Sky 59 fix 3)
       } else {
         routeMap.update({});
       }

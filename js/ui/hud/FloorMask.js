@@ -150,7 +150,8 @@ export const ALWAYS_ON = Object.freeze([
  *   F2 flying view (capture): the home floor — everything shipped EXCEPT the nav orb and the discoveries pane (both
  *       tall, both where the mid-height rails land; the orb was off in the shipped cockpit too).
  *       owner 2026-09-06: gone by default on F2, from the first screen look.
- *   F3 approach view (insertion): corner orb + daughters; lists go.
+ *   F3 approach view (route map, Sky 57): the meters (gas only), the NEXT countdown, the score bar and warnings; the daughter rows, the autopilot
+ *       strip come only while they have a job, and the radio box shows only a warning or the pair-setup offer (see the F3 row below).
  *   F4 route planning (transfer): nothing but the rails and the game message line (the score bar left the default view,
  *       Sky 30, DECISIONS §102 row 1: `+` adds it); the meters, the autopilot strip, the daughter rows and the radio box
  *       are 'gone' by default (owner 2026-11-17: DECISIONS §74 rows 1-2); the strip still shows while flying a leg and the
@@ -159,8 +160,8 @@ export const ALWAYS_ON = Object.freeze([
  *   The hint ticker is gone on every floor but F2 (owner 2026-09-02: "same clean-up" for the far floors).
  *   CARGO is 'shown' on F1 only (the shop floor, where selling and contributing happen), by the 13-inch iPad numbers:
  *   on F2 the bottom-right slot has 8 px of slack under the SPECS tab (owner 2026-09-06).
- *   ORBIT and COPILOT are 'shown' on the two flying floors F2 + F3 (owner 2026-09-06: by the 13-inch iPad numbers);
- *   COPILOT is 'gone' on F4 (owner 2026-11-17, DECISIONS §74 row 1) but FmaStrip's fly attribute shows it while the
+ *   ORBIT and COPILOT are 'shown' on F2 (owner 2026-09-06: by the 13-inch iPad numbers; ORBIT left F3 on 2026-10-18, COPILOT on 2026-12-05);
+ *   COPILOT is 'gone' on F3 and F4 (owner 2026-11-17, DECISIONS §74 row 1; Sky 57 for F3) but FmaStrip's fly attribute shows it while the
  *   autopilot flies a leg; NEXT is 'shown' on F3 only (TCA is its subject) and 'gone' on F1, F2, F4 and F5.
  */
 // `override` is 'gone' on every floor by design — `_applyRoom` defaults a MISSING key to 'shown', so every row must
@@ -192,9 +193,15 @@ export const DEFAULT_ROOMS = Object.freeze({
  3: Object.freeze({
     // owner 2026-10-18 ("what is noise"): ORBIT (LAT, LON, ALT, MET) is a Details pane on F3 too: 'gone' by default,
     // one `+` away.
+    // Sky 57 A5 (owner's pick 2026-12-05, "floor 3 shows only what helps pick the next trip"): the DAUGHTERS rows (arms) and the
+    // autopilot strip (copilot) are 'gone' here as on floor 4, and come back by themselves only while they have a job: the rows while a
+    // daughter is out (StatusPanel `data-arm-out`), the strip while the autopilot flies a leg (FmaStrip `data-ap-flying`, floor 3 added).
+    // The radio box (comms) is 'gone' too (plan C1): CommsPanel's far-floor rule now covers floor 3, so only a warning, or the pair-setup
+    // offer (it asks for a key: `floor3` flag), shows the box for a few seconds.
+    // NEXT stays 'shown' (owner 2026-11-19, DECISIONS §78 row 11: "floor 3 keeps it").
     targets: 'gone', debris: 'gone', navsphere: 'gone', reticles: 'shown',
-    pin: 'gone', mother: 'gone', arms: 'shown', discoveries: 'gone', hints: 'gone',
-    cargo: 'gone', orbit: 'gone', copilot: 'shown', next: 'shown', comms: 'shown', override: 'gone', f1bar: 'gone',
+    pin: 'gone', mother: 'gone', arms: 'gone', discoveries: 'gone', hints: 'gone',
+    cargo: 'gone', orbit: 'gone', copilot: 'gone', next: 'shown', comms: 'gone', override: 'gone', f1bar: 'gone',
     score: 'shown',
     vitals: 'shown',
   }),

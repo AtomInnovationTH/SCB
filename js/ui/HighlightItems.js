@@ -205,26 +205,51 @@ function biggestFirst(c) {
 const EXTRA_CHOICES = {
   RUS: { codes: ['RU', 'SU'], name: 'Russia' },
   CHN: { codes: ['CN'], name: 'China' },
-  EUR: { name: 'Europe', codes: ['I-ESA', 'I-EUM', 'I-EU', 'I-EUT', 'F', 'D', 'UK', 'I', 'E', 'NL', 'P', 'B', 'L', 'CH', 'AT', 'DK', 'FI', 'GR', 'IE', 'N', 'S', 'PL',
+  EUR: { name: 'Europe', flagCode: 'I-EU', codes: ['I-ESA', 'I-EUM', 'I-EU', 'I-EUT', 'F', 'D', 'UK', 'I', 'E', 'NL', 'P', 'B', 'L', 'CH', 'AT', 'DK', 'FI', 'GR', 'IE', 'N', 'S', 'PL',
     'CZ', 'CSFR', 'CSSR', 'HU', 'RO', 'BG', 'HR', 'SI', 'SK', 'EE', 'LT', 'MC', 'ME', 'UA', 'BY'] },
 };
-/** The dropdown's first seven, in order (owner 2026-11-25); the other countries of data/highlights.json follow. */
+/** The country boxes' first seven, in order (owner 2026-11-25; the order of §108 row 7); "Other" follows (Sky 57 B5). */
 const CHOICE_FIRST = ['USA', 'RUS', 'CHN', 'EUR', 'JPN', 'IND', 'THA'];
+/** The last country box: every State code the seven do not take (Sky 57 B5, owner 12-04: eight country rows; Spain, Brazil, Canada and South Korea ride here). */
+export const OTHER_FLAG = 'OTH';
+/** Spain's code is also one of Europe's: Other takes it too, so a Spanish-language player lights a box with Spain in it (Spain's 59 satellites are in both boxes). */
+const OTHER_ALSO_CODES = ['E'];
 
-/** The country for a flag code ('USA', 'RUS', 'EUR' ...), or null: `{ code, codes, name }` (`code` = the first of `codes`). */
-export function countryOf(hl, flag) {
+/** The menu languages whose country was a row of its own and is inside Other now (Spanish -> Spain, Portuguese -> Brazil). */
+const MOVED_TO_OTHER = ['ESP', 'BRA'];
+
+/**
+ * The country box a menu language's flag ('USA', 'ESP', 'BRA' ...) lights: its own, except Spain's and Brazil's, which are inside Other now (Sky 57 B5). An unknown
+ * flag comes back as it is (the callers find no box for it and fall back as before).
+ * @param {string|null|undefined} flag @returns {string|null|undefined}
+ */
+export function countryBoxFlag(flag) {
+  return MOVED_TO_OTHER.includes(flag) ? OTHER_FLAG : flag;
+}
+
+/**
+ * The country for a flag code ('USA', 'RUS', 'EUR', 'OTH' ...), or null: `{ code, codes, name, flagCode?, other? }` (`code` = the first of `codes`; `flagCode` = the State
+ * code its flag is drawn from: Europe's is the EU's; Other has none). "Other" takes the catalogue (`cat`) to know its codes: without one it names itself and has no codes.
+ * @param {object|null} hl @param {string} flag @param {{states?:string[]}} [cat]
+ */
+export function countryOf(hl, flag, cat) {
+  if (flag === OTHER_FLAG) {
+    const taken = new Set(CHOICE_FIRST.flatMap((f) => { const c = countryOf(hl, f); return c ? c.codes : []; }));
+    const codes = [...new Set([...((cat && cat.states) || []).filter((k) => k && !taken.has(k)), ...OTHER_ALSO_CODES])];
+    return { code: codes[0] || null, codes, name: 'Other', flagCode: null, other: true };
+  }
   const c = hl && hl.countries && hl.countries[flag];
   if (c && c.code) return { code: c.code, codes: [c.code], name: c.name };
   const x = EXTRA_CHOICES[flag];
-  return x ? { code: x.codes[0], codes: x.codes, name: x.name } : null;
+  return x ? { code: x.codes[0], codes: x.codes, name: x.name, ...(x.flagCode ? { flagCode: x.flagCode } : {}) } : null;
 }
 
-/** The dropdown's choices: `[{ flag, name }]`: United States, Russia, China, Europe, Japan, India, Thailand, then the other countries of data/highlights.json. */
+/** The country boxes: `[{ flag, name }]`: USA, Russia, China, Europe, Japan, India, Thailand, then Other (Sky 57 B5; Spain and Brazil are inside Other, no longer rows). */
 export function countryChoices(hl) {
   const out = [], seen = new Set();
   const add = (flag) => { const c = countryOf(hl, flag); if (c && !seen.has(flag)) { seen.add(flag); out.push({ flag, name: c.name }); } };
   for (const f of CHOICE_FIRST) add(f);
-  for (const f of Object.keys((hl && hl.countries) || {})) add(f);
+  add(OTHER_FLAG);
   return out;
 }
 
@@ -257,7 +282,7 @@ export function countryRows(cat, code) {
  * @param {{stages?:boolean, debris?:boolean}} [extras]
  */
 export function buildCountry(cat, hl, flag, extras = {}) {
-  const country = countryOf(hl, flag);
+  const country = countryOf(hl, flag, cat);
   if (!cat || !country) return null;
   const r = countryRows(cat, country.codes);
   if (!r) return null;
@@ -425,6 +450,7 @@ function regionName(iso) {
 export function countryFlag(code) {
   if (typeof code !== 'string') return null;
   if (code === 'SU') return { text: 'USSR', name: 'Soviet Union' };
+  if (code === 'I-EU') return { text: String.fromCodePoint(0x1F1EA, 0x1F1FA), name: 'European Union' };   // Europe's box (Sky 57 B5): the EU's flag, regional letters E+U (loose: 792 of Europe's are UK; Windows draws the letters "EU")
   const has = Object.prototype.hasOwnProperty;
   const iso = has.call(FLAG_ISO, code) ? FLAG_ISO[code] : (FLAG_SAME.includes(code) ? code : null);
   if (!iso) return null;

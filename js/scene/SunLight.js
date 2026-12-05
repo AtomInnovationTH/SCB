@@ -640,6 +640,27 @@ const DEPTH_MASK_DIST = Constants.BODY_DEPTH_MASK_DIST;
 export const SEEN_SLIDE_S = 1.5;
 
 /**
+ * The real Moon's draw order (floors 4-5, Sky 57 B2): after the stars (0), before the rings (SPACECRAFT_TRANSPARENT - 0.2 = 2.8) and the dots (3 and up).
+ * The stylized Moon (floors 1-3) keeps order 0 and its depth mask.
+ */
+export const REAL_MOON_RENDER_ORDER = 0.5;
+
+/**
+ * Earth's atmosphere glow draws after the real Moon (Sky 57 B7): the glow is nearer than the Moon, so it must shine over the disc, not under it.
+ * Between the Moon (0.5) and the rings (2.8). Applied to the mesh named 'EarthAtmosphere' only while the real Moon is drawn; 0 (the default) otherwise.
+ */
+export const ATMOSPHERE_AFTER_MOON_ORDER = 0.75;
+
+/**
+ * The real Moon is cut by Earth's limb through the depth test (Sky 57 B7, owner 12-04 "the Moon goes behind Earth"). Its fragments write the FARTHEST
+ * depth (1.0) and never store depth themselves: Earth (any opaque thing) in front wins the test, so the limb cuts the disc exactly; the Moon, the real one at
+ * 384,000 km, is behind everything on the screen that overlaps it, so no distance comparison is needed (the log-depth buffer is never compared against its
+ * 430 u placement, which fails once the camera is farther than that from Earth, floor 5). Rings and dots keep drawing over it (no depth written). Set false
+ * to go back to the angular hide with the 1 degree fade (`_placeRealMoon`).
+ */
+export const MOON_DEPTH_OCCLUSION = true;
+
+/**
  * Camera-following bodies (floors 4-5, see SunLight._followsCamera): SunLight.update runs BEFORE the camera moves each frame,
  * so a body placed at (sky offset + camera.position) there would trail the camera by one frame while it zooms or turns.
  * `recordFollow` remembers each object's offset from the camera as placed; `syncFollowToCamera` (called right after
@@ -931,11 +952,13 @@ export class SunLight {
           // disc (that was F2). A new moon is a faint ashen disc for real reasons.
           vec3 color = tex.rgb * (lit + uEarthshine * (1.0 - lit));
           gl_FragColor = vec4(color, tex.a * uOpacity);
+          // The farthest depth: with depthTest on (the real Moon, MOON_DEPTH_OCCLUSION) Earth in front cuts the disc at its limb; off, no effect.
+          gl_FragDepth = 1.0;
         }
       `,
       transparent: true,
-      depthWrite: false,
-      depthTest: false,          // the mask is closer than the body; don't self-occlude
+      depthWrite: false,         // never written: the far ring arcs and dots must draw over the disc
+      depthTest: false,          // the stylized Moon: the mask is closer than the body; don't self-occlude. The real Moon turns it on (_placeRealMoon)
       side: THREE.DoubleSide,
     });
     this.moonMesh = new THREE.Mesh(moonGeoBuf, this._moonMaterial);
@@ -1293,6 +1316,9 @@ export class SunLight {
       return;
     }
     if (this.moonMesh.scale.x !== 1) this.moonMesh.scale.setScalar(1);
+    if (this.moonMesh.renderOrder !== 0) this.moonMesh.renderOrder = 0;   // the stylized Moon draws in the default order, behind its depth mask (B2)
+    if (this._moonMaterial.depthTest) this._moonMaterial.depthTest = false;   // and tests no depth (B7): its own mask is closer than the disc
+    if (this._atmosMesh) this._setAtmosphereOrder(0);
     if (this._moonDepthMask && this._moonDepthMask.scale.x !== 1) this._moonDepthMask.scale.setScalar(1);
 
     // Real elongation + declination captured at startup (_seedSkyFromClock) ride
@@ -1471,9 +1497,9 @@ export class SunLight {
    * shader's view-space uniform). Called from _updateMoon and again from syncFollowToCamera, after the camera's move of this frame.
    *
    * Hiding: Earth hides it as for every body (CPU test: the shader has no depth test), but with the Moon's own angular radius added, so no
-   * part of the disc is ever drawn over Earth, and a short limb fade (at most 1°). Drawing order: the disc has no depth test and sits in
-   * the default transparent order, so the dots (SPACECRAFT_TRANSPARENT) draw after it, over it; its depth mask (398 u, stars only)
-   * is scaled with it (it can hide a dot farther than 398 u from the camera inside its ~0.24° disc).
+   * part of the disc is ever drawn over Earth, and a short limb fade (at most 1°). Drawing order (Sky 57 B2): the disc has no depth test and
+   * draws at REAL_MOON_RENDER_ORDER (0.5), after the stars and before the rings and dots, which draw over it. Its depth mask stays hidden
+   * (it cut every ring or dot fragment farther than 398 u from the camera inside the disc); the stars are 0.85 of the way hidden by the disc itself.
    */
   _placeRealMoon() {
     const cam = this.camera.position;
@@ -1500,7 +1526,7 @@ export class SunLight {
     }
 
     // Earth hides it: angle between the Earth-centre direction and the Moon's, against Earth's angular radius + the Moon's.
-    let vis = 1;
+    let vis = 1, wholeBehind = false;
     const camDist = cam.length();
     if (camDist > Constants.EARTH_RADIUS) {
       const earthRad = Math.asin(Constants.EARTH_RADIUS / camDist);
@@ -1508,11 +1534,39 @@ export class SunLight {
       const ang = Math.acos(Math.max(-1, Math.min(1, toEarth.dot(dir))));
       const fadeW = Math.min(0.3 * earthRad, DEG2RAD);
       vis = clamp((ang - (earthRad + realRad)) / fadeW, 0, 1);
+      wholeBehind = ang + realRad < earthRad;   // the whole disc is inside Earth's outline: nothing of it can show, skip the draw (the limb itself is the depth test's)
     }
-    this.moonMesh.visible = vis > 0;
-    if (this._moonDepthMask) this._moonDepthMask.visible = vis > 0;
-    if (this._moonLabel) this._moonLabel.visible = vis > 0 && !this._labelsHidden;
-    this._moonMaterial.uniforms.uOpacity.value = Constants.MOON_BASE_OPACITY * vis;
+    const depthCut = MOON_DEPTH_OCCLUSION;
+    this.moonMesh.visible = depthCut ? !wholeBehind : vis > 0;
+    this._moonMaterial.depthTest = depthCut;    // Earth's depth cuts the disc at the limb; the fade below is the fallback only
+    // No depth mask for the real Moon (Sky 57 B2, owner 12-04 "the Moon sits behind the rings"): the mask at 398 u cut every ring or dot
+    // fragment farther than that (GPS, BeiDou, GEO far arcs) inside the disc. The disc draws after the stars and before the rings instead.
+    if (this._moonDepthMask) this._moonDepthMask.visible = false;
+    this.moonMesh.renderOrder = REAL_MOON_RENDER_ORDER;
+    if (this._moonLabel) {
+      // The label is a sprite under the disc: with the depth cut it is hidden by Earth like the disc, but a label just outside the limb must not
+      // stay when the disc's centre is behind Earth (a name with no Moon over it): so it needs the centre clear.
+      let centreClear = vis > 0;
+      if (depthCut && camDist > Constants.EARTH_RADIUS) {
+        const toE = this._occToEarth.copy(cam).multiplyScalar(-1 / camDist);
+        centreClear = Math.acos(Math.max(-1, Math.min(1, toE.dot(dir)))) > Math.asin(Constants.EARTH_RADIUS / camDist);
+      } else if (depthCut) centreClear = true;
+      this._moonLabel.visible = centreClear && !this._labelsHidden;
+    }
+    this._moonMaterial.uniforms.uOpacity.value = Constants.MOON_BASE_OPACITY * (depthCut ? 1 : vis);   // no ghost fade with the depth cut. Opacity stays 0.85: no star or Milky Way shows through (B7 probe: 0 px differ in 5 poses at 0.85 and at 1)
+    this._setAtmosphereOrder(ATMOSPHERE_AFTER_MOON_ORDER);
+  }
+
+  /**
+   * Put Earth's atmosphere glow behind or after the real Moon in the draw order (Sky 57 B7). The mesh is found once by its name (Earth builds it); a scene
+   * without one (a test stand-in) is left alone.
+   * @param {number} order 0 = the default, ATMOSPHERE_AFTER_MOON_ORDER = after the Moon
+   * @private
+   */
+  _setAtmosphereOrder(order) {
+    if (!this._atmosMesh && this.scene && this.scene.getObjectByName) this._atmosMesh = this.scene.getObjectByName('EarthAtmosphere') || null;   // kept once found (Earth may be built after the Sun)
+    const m = this._atmosMesh;
+    if (m && m.renderOrder !== order) m.renderOrder = order;
   }
 
   /**

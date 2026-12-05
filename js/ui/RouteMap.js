@@ -493,7 +493,8 @@ export class RouteMap {
         }
         const mid = leg.pts[Math.floor(leg.pts.length / 2)];
         leg.mid = { x: mid.x, y: mid.y, visible: mid.visible };
-        leg.label = leg.days !== null ? `${daysText(leg.days)} \u00b7 ${orbitsText(leg.orbits)}` : 'climb';
+        // Sky 57 A5 (owner's pick 2026-12-05): the days only; "about N orbits" is gone from the map (`orbitsText` stays exported, unused here).
+        leg.label = leg.days !== null ? daysText(leg.days) : 'climb';
       }
       const polyline = [];
       for (const leg of o.legs) for (const q of leg.pts) polyline.push(q);

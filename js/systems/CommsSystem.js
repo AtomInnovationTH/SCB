@@ -665,6 +665,7 @@ export class CommsSystem {
     if (kept) msg.keep = true;
     if (coach) msg.coach = true;
     if (result) msg.result = true;
+    if (data._floor3 === true) msg.floor3 = true;   // Sky 57 plan C1: the one line floor 3's quiet radio still shows (the pair-setup offer; CommsPanel reads it)
     this._stampHint(msg, data);
 
     this.messages.push(msg);

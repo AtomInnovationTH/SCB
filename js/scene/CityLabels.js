@@ -364,7 +364,7 @@ export function calmFadeStep(level, dtMs, idleMs) {
 }
 
 /**
- * The calm fade for the `calmFade` option: floor 4 only (every other floor reads 1). The clock starts when she arrives on the
+ * The calm fade for the `calmFade` option: floor 4 only (every other floor reads 1), except floor 3, which reads 0 (no place names on the route map). The clock starts when she arrives on the
  * globe (the floor changed, or the layer was not asked for over half a second, e.g. while the Highlight hid the names) and
  * restarts at her last grab-drag of Earth (getGrabMs). Wheel zoom and time speed never touch it.
  * @param {() => (number|null)} getFloor current floor id, or null off the ladder
@@ -379,6 +379,10 @@ export function makeCityCalm(getFloor, getGrabMs) {
     const dt = prevMs === null ? 0 : gap;
     prevMs = nowMs;
     if (f !== floor || gap > 500) { floor = f; arriveMs = nowMs; level = 1; }
+    // Sky 57 A5 (owner's pick 2026-12-05, "floor 3 shows only what helps pick the next trip"): no place names on the route map (13 words at
+    // 2,000 km, none of them a route choice). The layer fades the drawn names out (CITY_FADE_OUT_MS); the plan's guard at RealSkyLayer is not
+    // where they come from (that layer runs on floors 4-5 only).
+    if (f === 3) { level = 0; return 0; }
     if (f !== 4) { level = 1; return 1; }
     const grab = getGrabMs();
     const idleMs = nowMs - Math.max(arriveMs, Number.isFinite(grab) ? grab : -Infinity);

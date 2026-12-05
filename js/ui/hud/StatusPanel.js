@@ -95,6 +95,19 @@ const RANGE_RATE_BAND_LO = 0.08;
 // FLEET rows a tap can select: a row tap presses Digit(idx+1) and InputManager binds only Digit1-4, so later rows are display-only.
 export const FLEET_TAP_ROWS = 4;
 
+/** The attribute on `#hud-arms-panel` while a daughter is out (Sky 57 A5): floor 3's room hides the pane, this brings it back. */
+export const ARM_OUT_ATTR = 'data-arm-out';
+/** A daughter in one of these states is in her dock (or gone for good): she is not "out". */
+const ARM_IN_DOCK_STATES = Object.freeze(['DOCKED', 'RELOADING', 'HOLDING_CATCH', 'CARRY_PREP', 'EXPENDED']);
+/**
+ * Is any daughter out of her dock (heading out, working, hauling, coming home, adrift on her tether)? Pure.
+ * @param {Array<{state?: string}>|null} statuses `ArmManager.getAllStatus()`
+ * @returns {boolean}
+ */
+export function anyDaughterOut(statuses) {
+  return Array.isArray(statuses) && statuses.some((a) => a && typeof a.state === 'string' && !ARM_IN_DOCK_STATES.includes(a.state));
+}
+
 /** The FLEET tap grammar (rows, buttons, click delegate) rides the Zoom-Ladder flag: `?ladder=0` renders the text-only pane. Read live. */
 export function fleetTapEnabled() {
   return !!(Constants.LADDER && Constants.LADDER.ENABLED);
@@ -549,6 +562,7 @@ export class StatusPanel {
       this._bindFleetClicks();
     }
     this._buildArmsFold();
+    this._injectArmOutStyle();
 
     // MOTHER chrome: 'min' (digest only, default) / 'normal'; the badge is hidden via CSS.
     this._motherChrome = new PaneChrome({
@@ -1914,6 +1928,28 @@ export class StatusPanel {
     return el || null;
   }
 
+  /** @private Set / clear `data-arm-out` on the DAUGHTERS pane, write-on-change (this runs at 10 Hz). */
+  _syncArmOut(out) {
+    const el = this.panels && this.panels.arms;
+    if (!el || typeof el.setAttribute !== 'function' || typeof el.hasAttribute !== 'function') return;
+    const has = el.hasAttribute(ARM_OUT_ATTR);
+    if (out && !has) el.setAttribute(ARM_OUT_ATTR, '');
+    else if (!out && has) el.removeAttribute(ARM_OUT_ATTR);
+  }
+
+  /**
+   * @private Floor 3's room hides the DAUGHTERS pane (FloorMask) but not while a daughter is out (Sky 57 A5): the density bit stays
+   * (so no room memory is written) and this rule wins over it, on floor 3 only (`body[data-ladder-floor]`, main.js).
+   */
+  _injectArmOutStyle() {
+    if (typeof document === 'undefined' || !document.head || typeof document.createElement !== 'function') return;
+    if (document.getElementById('arm-out-style')) return;
+    const style = document.createElement('style');
+    style.id = 'arm-out-style';
+    style.textContent = `body[data-ladder-floor="3"] #hud-arms-panel[${ARM_OUT_ATTR}][data-density-hidden] { display: block !important; }`;
+    document.head.appendChild(style);
+  }
+
   /** @private Paint the fold state, write-on-change: keyed on (short, folded, summary text); this runs at 10 Hz. */
   _applyArmsFold() {
     const toggle = this._foldToggleEl;
@@ -1948,6 +1984,7 @@ export class StatusPanel {
    */
   _updateArmsFold(statuses) {
     const list = Array.isArray(statuses) ? statuses : [];
+    this._syncArmOut(anyDaughterOut(list));
     const rows = list.map((a, idx) => ({ label: this._daughterStatus(a, idx).label }));
     this._armsSummary = daughtersSummary(rows).text;
     const edges = departureEdges(this._armsDockedPrev, list.map((a) => ({

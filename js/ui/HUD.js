@@ -126,6 +126,14 @@ export const DENSITY_MOTION_MS = 200;
 export const DENSITY_MOTION_EASING = 'cubic-bezier(0.65, 0, 0.35, 1)';
 export const PIN_NATURAL_PX = 27;
 
+/** True while the page is on floor 3 (`body[data-ladder-floor="3"]`, written by main.js); false headless. */
+function bodyOnFloor3() {
+  try {
+    return typeof document !== 'undefined' && !!document.body && typeof document.body.getAttribute === 'function'
+      && document.body.getAttribute('data-ladder-floor') === '3';
+  } catch (_e) { return false; }
+}
+
 /**
  * The bottom-centre stacking law. Offsets from the viewport bottom, ladder on: 12–68 gag · 88–124 hint ticker ·
  * 120 salvage popup (legacy) · 132 toast · 132–164 footer band, free centre · 170 warnings · 172 ARM PILOT strip.
@@ -961,6 +969,10 @@ export class HUD {
    */
   _densityIsVisible(el) {
     if (!el) return false;
+    // Sky 59 fix 5: floor 3's room hides the DAUGHTERS pane, but while a daughter is out a CSS rule forces it on (StatusPanel
+    // `data-arm-out`). The `-` / `+` keys must see it as SHOWN then, or `-` could not hide it and the first `+` would seem to do nothing.
+    if (el.hasAttribute && el.hasAttribute('data-arm-out') && el.hasAttribute('data-density-hidden')
+      && !el.hasAttribute('data-arms-wait') && bodyOnFloor3()) return true;
     if (el.hasAttribute && (el.hasAttribute('data-density-hidden') || el.hasAttribute('data-density-leaving')
       || el.hasAttribute('data-arms-wait') || (el.hasAttribute('data-scan-wait') && !el.hasAttribute('data-scan-peek')))) {
       return false;

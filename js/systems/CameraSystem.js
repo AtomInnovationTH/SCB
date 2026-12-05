@@ -19,6 +19,7 @@ import { earthTurnTarget, earthTurnDirAt, EARTH_TURN_S, EARTH_TURN_MIN_GAP_U, ea
 import { testsRequestedHere } from '../ui/hud/TestsSwitch.js';
 import { GestureHints } from '../ui/hud/GestureHints.js';
 import { degToRad, clamp01, clamp, lerp, smoothstep01 } from '../core/MathUtil.js';
+import { devSearch } from '../core/DevHost.js';
 
 /** @enum {string} Camera view modes */
 export const CameraViews = {
@@ -75,6 +76,31 @@ export const COAST_STEP_MIN_S = 1 / 240;
 export const COAST_STEP_MAX_S = 0.1;
 /** Rest snap: 1e-5 rad per frame at 60 fps = 6e-4 rad/s. */
 export const COAST_REST_RAD_S = 1e-5 * COAST_REF_FPS;
+
+/**
+ * The floor-4 globe's drag FEEL (Sky 57 B3; owner 12-04: "the globe's turn is jumpy, and a flick over-shoots"). ONE object, so the three
+ * presets can be tried by hand (`?dragfeel=calm` on a dev host, or `cameraSystem.setDragFeel('crisp')`); `active` names the one in use.
+ * The grab itself is unchanged (DECISIONS §77 row 3, 2026-11-19): the ground under the cursor follows the hand 1:1, so the whole of a drag
+ * still turns the globe by exactly its pixels x deg/px; these numbers only change HOW the camera gets there and what it does after release.
+ *  - `tauS`: the camera closes the gap to the hand with `gap *= exp(-dt / tauS)` (a slow pointer, a 20 Hz touch, a mouse that skips a frame no longer
+ *    steps the view). The camera trails the hand by about speed x tauS; at rest it is exactly under the pointer.
+ *  - `releaseCapDegS`, `releaseDeadDegS`: the speed the globe keeps at release is the hand's speed (a short average) minus the dead zone, at most the cap.
+ *    A slow, careful drag therefore lands where the pointer let go; a 3000 px/s flick does not run on for twice its length.
+ *  - `damping`: the coast's friction per 1/60 s (today's 0.92).
+ * `raw` is today's feel (no smoothing, the hand's last frame speed, damping 0.92): kept as the measured "before" and for a one-line way back.
+ * Measured by the harness in js/test/test-DragFeel.js (60 Hz scripted paths, 0.0821 deg/px, the real CameraSystem).
+ */
+export const DRAG_FEEL = {
+  active: 'steady',
+  /** Seconds over which the hand's own speed is averaged for the release (frame jitter and a stop just before release must not decide it). */
+  handTauS: 0.05,
+  presets: {
+    steady: { tauS: 0.06, releaseCapDegS: 140, releaseDeadDegS: 15, damping: 0.88 },
+    calm: { tauS: 0.08, releaseCapDegS: 150, releaseDeadDegS: 20, damping: 0.87 },
+    crisp: { tauS: 0.04, releaseCapDegS: 150, releaseDeadDegS: 12, damping: 0.88 },
+    raw: null,
+  },
+};
 
 /**
  * Real-clock gap in seconds between two wall readings (ms), at least COAST_STEP_MIN_S (no divide by zero).
@@ -743,6 +769,11 @@ export class CameraSystem {
         rotateSpeed: 0.005,   // mirrors this.orbit.rotateSpeed
         damping: 0.92,        // mirrors this.orbit.damping (per 1/60 s)
         nudgeSeq: -1,         // _ladderUpdateSeq of the last ladderDragNudge (touch coalescing)
+        // Floor-4 drag feel (DRAG_FEEL; _coastDragFeel): the hand's turn the camera has not made yet, the hand's average speed, the release coast.
+        lagTheta: 0, lagPhi: 0,        // rad
+        handTheta: 0, handPhi: 0,      // rad/s
+        coastTheta: 0, coastPhi: 0,    // rad/s
+        coastLive: false,              // the release speed has been taken
       },
       _dragUp: new THREE.Vector3(),
       _dragRight: new THREE.Vector3(),
@@ -1547,6 +1578,9 @@ export class CameraSystem {
     d.pendTheta = 0;
     d.pendPhi = 0;
     d.hasPend = false;
+    if (d.lagTheta !== undefined) {
+      d.lagTheta = 0; d.lagPhi = 0; d.handTheta = 0; d.handPhi = 0; d.coastTheta = 0; d.coastPhi = 0; d.coastLive = false;
+    }
   }
 
   /**
@@ -1558,9 +1592,11 @@ export class CameraSystem {
    * `carry` = d60 * (-ln d60) / (1 - d60) makes the 60 fps turn per frame bit-for-bit the 0.92^n series (a move frame
    * leaves `damping` x the move; the discrete sum d/(1-d) differs 4 % from the continuous 1/k).
    * Writes the turn to this._coastOut ({theta, phi}, rad) and returns it.
+   * With `feel` (a DRAG_FEEL preset; the floor-4 globe only) the frame goes through _coastDragFeel instead.
    * @private
    */
-  _coastDrag(d, stepS) {
+  _coastDrag(d, stepS, feel) {
+    if (feel) return this._coastDragFeel(d, stepS, feel);
     const out = this._coastOut || (this._coastOut = { theta: 0, phi: 0 });
     const dmp = Math.min(0.999999, Math.max(1e-6, d.damping));
     this._lastCoastStepS = stepS;
@@ -1590,6 +1626,107 @@ export class CameraSystem {
     if (Math.abs(d.velocityTheta) < COAST_REST_RAD_S) d.velocityTheta = 0;
     if (Math.abs(d.velocityPhi) < COAST_REST_RAD_S) d.velocityPhi = 0;
     return out;
+  }
+
+  /**
+   * One frame of the floor-4 globe's drag with the DRAG_FEEL (Sky 57 B3), at the REAL step. The moves since the last frame join the gap between
+   * hand and camera (`lag`); the camera closes a share `1 - exp(-step / tauS)` of it (the sum of what it turns is exactly the hand's turn: the
+   * 1:1 grab). The hand's speed is averaged (handTauS). While the button or finger is down nothing else moves the view. From the first frame
+   * after the release the globe also coasts at the hand's speed less the dead zone, at most the cap, decaying with `damping` per 1/60 s.
+   * `velocity*` is the speed the view actually turned at this frame, so every "a drag is live" reader keeps working while the gap drains.
+   * Writes the turn to this._coastOut ({theta, phi}, rad) and returns it.
+   * @param {object} d - the ladder drag
+   * @param {number} stepS - real seconds since the last frame
+   * @param {{tauS:number, releaseCapDegS:number, releaseDeadDegS:number, damping:number}} feel - a DRAG_FEEL preset
+   * @private
+   */
+  _coastDragFeel(d, stepS, feel) {
+    const out = this._coastOut || (this._coastOut = { theta: 0, phi: 0 });
+    this._lastCoastStepS = stepS;
+    const step = Math.max(COAST_STEP_MIN_S, stepS);
+    let rawT = 0, rawP = 0;
+    const hadPend = d.hasPend;
+    if (hadPend) {
+      rawT = d.pendTheta / step;
+      rawP = d.pendPhi / step;
+      d.lagTheta += d.pendTheta;
+      d.lagPhi += d.pendPhi;
+      d.pendTheta = 0;
+      d.pendPhi = 0;
+      d.hasPend = false;
+    }
+    // The hand's average speed follows the moves while the button or finger is down. After the release it is NOT decayed by the frames
+    // with no move: it is read once, at the first of them (the release itself must see the speed of the last moves).
+    if (hadPend || d.isDragging || d.touchHeld) {
+      const kh = 1 - Math.exp(-step / Math.max(1e-3, DRAG_FEEL.handTauS));
+      d.handTheta += (rawT - d.handTheta) * kh;
+      d.handPhi += (rawP - d.handPhi) * kh;
+    }
+    // follow the hand
+    const tau = feel.tauS;
+    const kf = tau > 1e-6 ? 1 - Math.exp(-step / tau) : 1;
+    let turnT = d.lagTheta * kf, turnP = d.lagPhi * kf;
+    d.lagTheta -= turnT;
+    d.lagPhi -= turnP;
+    if (Math.abs(d.lagTheta) < 1e-6) { turnT += d.lagTheta; d.lagTheta = 0; }   // the last hair: exactly under the pointer
+    if (Math.abs(d.lagPhi) < 1e-6) { turnP += d.lagPhi; d.lagPhi = 0; }
+    // coast after the release
+    const held = d.isDragging || d.touchHeld;
+    if (held) {
+      d.coastTheta = 0; d.coastPhi = 0; d.coastLive = false;
+    } else {
+      if (!d.coastLive) {
+        const sp = Math.hypot(d.handTheta, d.handPhi);
+        const dead = degToRad(feel.releaseDeadDegS || 0);
+        const cap = Number.isFinite(feel.releaseCapDegS) ? degToRad(feel.releaseCapDegS) : Infinity;
+        const keep = sp > 1e-9 ? Math.min(cap, Math.max(0, sp - dead)) / sp : 0;
+        d.coastTheta = d.handTheta * keep;
+        d.coastPhi = d.handPhi * keep;
+        d.handTheta = 0; d.handPhi = 0;
+        d.coastLive = true;
+      }
+      if (d.coastTheta !== 0 || d.coastPhi !== 0) {
+        const dmp = Math.min(0.999999, Math.max(1e-6, feel.damping));
+        const dec = Math.pow(dmp, Math.min(COAST_STEP_MAX_S, stepS) * COAST_REF_FPS);
+        const gain = (1 - dec) / (-COAST_REF_FPS * Math.log(dmp));
+        turnT += d.coastTheta * gain;
+        turnP += d.coastPhi * gain;
+        d.coastTheta *= dec;
+        d.coastPhi *= dec;
+        if (Math.abs(d.coastTheta) < COAST_REST_RAD_S) d.coastTheta = 0;
+        if (Math.abs(d.coastPhi) < COAST_REST_RAD_S) d.coastPhi = 0;
+      }
+    }
+    out.theta = turnT;
+    out.phi = turnP;
+    const vT = turnT / step, vP = turnP / step;
+    d.velocityTheta = Math.abs(vT) < COAST_REST_RAD_S ? 0 : vT;
+    d.velocityPhi = Math.abs(vP) < COAST_REST_RAD_S ? 0 : vP;
+    return out;
+  }
+
+  /**
+   * The DRAG_FEEL preset in use on the floor-4 globe, or null for today's raw feel.
+   * @returns {?{tauS:number, releaseCapDegS:number, releaseDeadDegS:number, damping:number}}
+   * @private
+   */
+  _dragFeel() {
+    if (!this._dragFeelUrlRead) {
+      this._dragFeelUrlRead = true;   // `?dragfeel=<preset>` on a dev host picks the preset once (DECISIONS §47 row 8: the public site ignores it)
+      try { const q = new URLSearchParams(devSearch()).get('dragfeel'); if (q) this.setDragFeel(q); } catch (_e) { /* no URL: keep the preset */ }
+    }
+    return DRAG_FEEL.presets[DRAG_FEEL.active] || null;
+  }
+
+  /**
+   * Pick the DRAG_FEEL preset (a name in DRAG_FEEL.presets). Dev host: `?dragfeel=<name>` does the same at start.
+   * @param {string} name
+   * @returns {boolean} the name exists
+   */
+  setDragFeel(name) {
+    if (!Object.prototype.hasOwnProperty.call(DRAG_FEEL.presets, name)) return false;
+    DRAG_FEEL.active = name;
+    return true;
   }
 
   /** Orbit camera: free orbit around the player in the LVLH frame (no skew or roll); drag rotates, scroll zooms. @private */
@@ -5552,8 +5689,10 @@ export class CameraSystem {
       // inertial world dir about Earth-north. The lookAt(anchorPos) below is unchanged. Rides never reach here
       // (non-riding branch), and ladderStartRide cancels in-flight drags.
       const dg = lc.drag;
-      if ((dg.enabled || dg.touchEnabled) && (dg.hasPend || dg.velocityTheta !== 0 || dg.velocityPhi !== 0)) {
-        const turn = this._coastDrag(dg, coastStep);
+      // The floor-4 globe follows its own DRAG_FEEL (Sky 57 B3); floors 1-3 and every ship-anchored view keep the raw coast.
+      const feel = (!shipAnchored && lc.floor === 4 && lc.anchor === 'earth') ? this._dragFeel() : null;
+      if ((dg.enabled || dg.touchEnabled) && (dg.hasPend || dg.velocityTheta !== 0 || dg.velocityPhi !== 0 || (feel && (dg.lagTheta !== 0 || dg.lagPhi !== 0)))) {
+        const turn = this._coastDrag(dg, coastStep, feel);
         const v = shipAnchored ? lc.local : lc.dir;
         const up = shipAnchored ? lc._localUp : this._ladderUpFor(lc.anchor, radialDir, lc._dragUp);
         v.applyAxisAngle(up, turn.theta);                       // yaw around the pole

@@ -13,8 +13,9 @@
  *   - the Space verb 'approach' (00-spec.md §5): approach() commits the SELECTED arrival point and hands (cluster,
  *     arrivalPoint) to the injected `onApproach` sink (production: AutopilotSystem.engageCluster(cluster, { arrivalPoint })).
  *     The verb dispatch itself is LadderController's _dispatchVerb (`verb === 'approach'` → proxNet.approach());
- *   - the CORNER MINIMAP (costume 'NavSphere:corner-minimap'): with the OPTIONAL `navSphere` dep a ProxMiniSphere adapter
- *     shrinks the orb into the corner on activate, restores it on deactivate, and update() feeds it the focused cluster
+ *   - the CORNER MINIMAP (no longer a costume entry; Sky 57 A2: `floor3ShowsBall` is false, so floor 3 shows no ball): with the OPTIONAL
+ *     `navSphere` dep a ProxMiniSphere adapter shrinks the orb into the corner while `floor3ShowsBall(distU)` holds (checked per frame in
+ *     update()), restores it otherwise and on deactivate, and feeds it the focused cluster
  *     bearing + selected insertion point. Rendering stays on the shipped main.js NavSphere ticker. Absent dep ⇒ no adapter;
  *   - the 'tactical-approach' CONTEXT PANEL: ProxContextPanel (TransferWindows house pattern: DOM-guarded, write-on-change)
  *     mounted with the floor and fed {cluster, candidates, selectedIndex, approach} per frame. Self-contained (no generic
@@ -79,6 +80,22 @@ export function buildFieldMap(reg) {
 
 const _nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
+/**
+ * Does floor 3 show the nav sphere (the small corner ball)? Sky 57 A2 (owner's pick 2026-12-05, "with the ball hidden on floor 3"): never.
+ * The ONE switch: to show it only close in (its 200 m / 5 km rings mean something under about 2 u) return `distU < mapFromU()`.
+ * @param {number|null} _distU camera distance from her ship (scene units), null when unknown
+ * @returns {boolean}
+ */
+export function floor3ShowsBall(_distU) { return false; }
+
+/**
+ * Does floor 3 show the DEBRIS context box (ProxContextPanel: "DEBRIS · name", the field verdict, the three arrival rows, "Point at a debris
+ * field on 4 LEO to plan a trip")? Sky 57 A5 (owner's pick 2026-12-05, "floor 3 shows only what helps pick the next trip"): never; it sent her to
+ * another floor while the map was on screen. A point she picked still has its tag on the map. The ONE switch.
+ * @returns {boolean}
+ */
+export function floor3ShowsPanel() { return false; }
+
 /** @private Wrap a plain {x,y,z} for DebrisField.getDebrisNear, whose frame cache calls position.distanceToSquared()
  *  (a Vector3 method) on the arg. */
 function vecLike(p) {
@@ -127,6 +144,7 @@ export class ProxNetFloor {
     this._shells = [];           // FieldRiskModel shell reads (ship-centered)
     this._plan = null;           // InsertionPlanner.plan() result
     this._selectedZone = null;   // selection survives re-plans by zone id
+    this._picked = null;         // {clusterId, zone}: the arrival point she PICKED (cycled / tapped / approached to), not the default
     this._lastInsertionPoints = null; // last drawn candidate screen points (tap hit-test)
     this._cluster = null;        // last refreshed focused cluster (panel/minimap)
     this._approachCommit = null; // {clusterId, zone} after the approach verb
@@ -152,14 +170,16 @@ export class ProxNetFloor {
     this._active = true;
     this.refresh();
     if (this._overlay.show) this._overlay.show();
-    if (this._mini) this._mini.mount();
-    if (this._panel && this._panel.show) this._panel.show();
+    // The corner ball: mounted per frame by update() when `floor3ShowsBall` says so (Sky 57 A2: never, today).
+    // The DEBRIS context box: not shown (Sky 57 A5; `floor3ShowsPanel`, the one switch). It is still fed by update(), so showing it again is one line.
+    if (floor3ShowsPanel() && this._panel && this._panel.show) this._panel.show();
   }
 
   /** Leave PROX NET: hide the costume (state kept so re-entry is cheap). */
   deactivate() {
     if (!this._active) return;
     this._active = false;
+    this._picked = null;                // Sky 59 fix 2: leaving floor 3 clears her pick (the old pick must not come back on the next visit)
     this._lastInsertionPoints = null;   // no stale tap targets off the floor
     if (this._overlay.hide) this._overlay.hide();
     // Restore the shipped orb (its 8-key state resumes) + drop the panel.
@@ -211,6 +231,8 @@ export class ProxNetFloor {
     if (this._approachCommit && (!cluster || this._approachCommit.clusterId !== cluster.id)) {
       this._approachCommit = null;
     }
+    // Sky 59 fix 2: the same for her pick: leaving the field (another cluster, or none) ends it, so it cannot return when she aims here again.
+    if (this._picked && (!cluster || this._picked.clusterId !== cluster.id)) this._picked = null;
     if (cluster && cluster.center) {
       const near = (this._debrisSource && this._debrisSource.getDebrisNear)
         ? (p, r) => this._debrisSource.getDebrisNear(vecLike(p), r)
@@ -251,6 +273,19 @@ export class ProxNetFloor {
     return i >= 0 ? this._plan.candidates[i] : null;
   }
 
+  /** Mark the selected arrival point as one she picked (Sky 57 A1: only a picked point keeps its tag on the route map). */
+  _markPicked() {
+    const c = this.getSelectedInsertion();
+    this._picked = (c && this._plan) ? { clusterId: this._plan.clusterId, zone: c.zone } : null;
+  }
+
+  /** Index of the arrival point she picked in the current plan, or -1 (none picked, or the plan is for another cluster / lost the zone). */
+  getPickedIndex() {
+    const p = this._picked;
+    if (!p || !this._plan || this._plan.clusterId !== p.clusterId) return -1;
+    return this._plan.candidates.findIndex((c) => c.zone === p.zone);
+  }
+
   /**
    * Select the insertion candidate by ZONE id ('edge' | 'mid' | 'core') ("a tap on a candidate selects it"). Returns the
    * selected candidate, or null when there is no plan / no such zone (selection left as it was). Survives re-plans by zone,
@@ -262,6 +297,7 @@ export class ProxNetFloor {
     const c = this._plan.candidates.find((x) => x.zone === zone);
     if (!c) return null;
     this._selectedZone = c.zone;
+    this._markPicked();
     return c;
   }
 
@@ -283,6 +319,7 @@ export class ProxNetFloor {
     if (i < 0) i = 0;
     else i = ((i + (dir < 0 ? -1 : 1)) % n + n) % n;
     this._selectedZone = this._plan.candidates[i].zone;
+    this._markPicked();
     return this._plan.candidates[i];
   }
 
@@ -334,7 +371,7 @@ export class ProxNetFloor {
       shipVel: (this._player && this._player.getVelocity && this._player.getVelocity()) || null,
       shells: this._shells,
       insertion: this._plan
-        ? { candidates: this._plan.candidates, selectedIndex: this.getSelectedIndex() }
+        ? { candidates: this._plan.candidates, selectedIndex: this.getSelectedIndex(), pickedIndex: this.getPickedIndex() }
         : null,
       labelBudget: FLOOR.labelBudget,
       // The route map (from FloorContract floor 3 `camera.mapFromU` out): the camera's place gives the distance, the fields the arcs;
@@ -351,6 +388,9 @@ export class ProxNetFloor {
     // Feed the corner minimap + context panel. Cheap per frame: the adapter mutates ONE reused descriptor (the NavSphere
     // ticker paints at its own 10 Hz), and the panel's write-on-change gate (html cache + ≤4 Hz cap) bounds DOM writes.
     if (this._mini) {
+      const cp = ctx.cameraPos, sp = ctx.shipPos || this._lastShipPos;
+      const distU = (cp && sp) ? Math.hypot(cp.x - sp.x, cp.y - sp.y, cp.z - sp.z) : null;
+      if (floor3ShowsBall(distU)) this._mini.mount(); else this._mini.unmount();
       this._mini.update({ cluster: this._cluster, selected: this.getSelectedInsertion() });
     }
     if (this._panel && this._panel.refresh) {
@@ -382,6 +422,7 @@ export class ProxNetFloor {
     // Remember the commitment for the context panel's autopilot state line (cleared by refresh() when the aim changes) and
     // surface it immediately: the readout doubles as the "approach committed" cue.
     if (arrivalPoint) {
+      this._markPicked();
       this._approachCommit = { clusterId: cluster.id, zone: arrivalPoint.zone };
       if (this._panel && this._panel.refresh) {
         this._panel.refresh({

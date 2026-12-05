@@ -80,7 +80,7 @@ const STACK_HIDDEN_ATTR = 'data-stack-hidden';
 const MODE_ATTR = 'data-fma-mode';
 const BOXED_ATTR = 'data-boxed';
 const SEG_HIDDEN_ATTR = 'data-fma-hidden';
-/** The autopilot is flying on floor 2 or 4 - the strip shows there although the room hides it. */
+/** The autopilot is flying on floor 2, 3 or 4 - the strip shows there although the room hides it. */
 export const FLYING_ATTR = 'data-ap-flying';
 /** The plain-words line (floor 2, simple level): no small-caps, no PHASE / numbers segments. */
 const PLAIN_ATTR = 'data-fma-plain';
@@ -88,10 +88,10 @@ const PLAIN_ATTR = 'data-fma-plain';
 const HOME_FLOOR = 2;
 
 /**
- * Floors where the strip shows while the autopilot flies although the room hides it: the home floor 2 and the route map
+ * Floors where the strip shows while the autopilot flies although the room hides it: the home floor 2, floor 3 (Sky 57 A5: its room hides the strip) and the route map
  * floor 4 (owner 2026-11-17, DECISIONS 74 row 1: "Autopilot shows only while it is flying a leg").
  */
-const FLY_FLOORS = Object.freeze([HOME_FLOOR, 4]);
+const FLY_FLOORS = Object.freeze([HOME_FLOOR, 3, 4]);
 
 const MINUS = '\u2212';                          // − (Math Operators, allowed)
 const DOT = '\u00b7';                            // · (Latin-1, allowed)

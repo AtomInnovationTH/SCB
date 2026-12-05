@@ -113,6 +113,7 @@ export class NavcomFloor {
     this._whereNext = null;
     this._whereNextHeld = false;     // the fate list holds the where-next list hidden
     this._heightScale = null;         // the fields and the satellite by height beside her marker (ui/HeightScale.js)
+    this._shipShownFn = typeof deps.shipShown === 'function' ? deps.shipShown : null;   // the You box's state (main.js); null = she is always drawn
 
     this._active = false;
     this._clusters = [];
@@ -216,6 +217,15 @@ export class NavcomFloor {
   setHeightScale(scale) {
     this._heightScale = scale || null;
     if (this._heightScale && this._active) this._heightScale.show();
+  }
+
+  /** main.js: () => her ship is drawn on the globe (the You box is not all off). Unset = always drawn. */
+  setShipShown(fn) { this._shipShownFn = typeof fn === 'function' ? fn : null; }
+
+  /** Her marker is drawn this frame (a throwing or missing hook counts as drawn: a broken hook must not hide her for good). */
+  shipShown() {
+    if (!this._shipShownFn) return true;
+    try { return !!this._shipShownFn(); } catch (_e) { return true; }
   }
 
   /** The list is open (a choice is pending and this floor is shown): Tab, Space and the FLY THERE chip belong to it. */
@@ -624,12 +634,16 @@ export class NavcomFloor {
     });
     // The focused icon as last painted (its text and ring size set the framing's footprint).
     if (Array.isArray(icons)) for (const d of icons) if (d && d.focused) { this._focusDesc = d; break; }
-    if (ctx.shipPos && project && this._icons.renderShip) {
+    // The You box all off hides her (Sky 57): no marker, word, tap box, edge arrow or card, and the height scale keeps no room for her.
+    const shipShown = this.shipShown();
+    if (!shipShown) {
+      if (this._icons.hideShip) this._icons.hideShip();
+    } else if (ctx.shipPos && project && this._icons.renderShip) {
       this._icons.renderShip(project(ctx.shipPos), ctx.shipAngleRad || 0);
     }
     // lane 3e: the fields and the satellite by height, beside her marker (nothing is built with the fields flag off)
     if (this._heightScale) {
-      this._heightScale.render({ shipPx: (ctx.shipPos && project) ? project(ctx.shipPos) : null, rects: () => this.hudPanelRects() });
+      this._heightScale.render({ shipPx: (shipShown && ctx.shipPos && project) ? project(ctx.shipPos) : null, hideYou: !shipShown, rects: () => this.hudPanelRects() });
     }
     const window = this._windows.refresh(win, {
       targetName: focused ? focused.name : undefined,

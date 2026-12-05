@@ -127,6 +127,21 @@ export const VITALS_COLLAPSED_HEIGHT_PX = 2 + 2 * VITALS_GEOMETRY.PAD_Y_PX + VIT
   + VITALS_ROWS.length * VITALS_GEOMETRY.ROW_PX + VITALS_ROWS.length * VITALS_GEOMETRY.GAP_PX;
 
 /**
+ * Floor 3 shows gas only (Sky 57 A5, owner's pick 2026-12-05: "floor 3 shows only what helps pick the next trip"): the HEAT row, the BATTERY
+ * row and the WHEELS half of the propulsion row are hidden there, by a rule on the one attribute main.js already writes (`body[data-ladder-floor]`,
+ * the build-stamp law), so no new wiring and no density bit (no room memory). A caution (yellow) or warning (red) band is a warning and always
+ * shows: the rule skips a row or half in either band. The WHEELS half's separator is the propulsion row's fifth child (label, gas, sep, ion, sep,
+ * wheels); it shows with its half. The gas and engine halves are left as they are.
+ */
+export const VITALS_FLOOR3_CSS = `
+      body[data-ladder-floor="3"] #${VITALS_ID} .vp-row[data-row="heat"]:not([data-band="yellow"], [data-band="red"]),
+      body[data-ladder-floor="3"] #${VITALS_ID} .vp-row[data-row="battery"]:not([data-band="yellow"], [data-band="red"]),
+      body[data-ladder-floor="3"] #${VITALS_ID} .vp-half[data-half="wheels"]:not([data-band="yellow"], [data-band="red"]),
+      body[data-ladder-floor="3"] #${VITALS_ID} .vp-row[data-row="propulsion"] > .vp-sep:nth-child(5):not(:has(~ .vp-half[data-half="wheels"]:is([data-band="yellow"], [data-band="red"]))) {
+        display: none !important;
+      }`;
+
+/**
  * VITALS_LAW — the thresholds (DECISIONS §2 row 5 + §15 row 5), the update
  * rate and the cost-flash numbers. Fractions are of the tank / capacity.
  */
@@ -1199,6 +1214,7 @@ export class VitalsPane {
       #${VITALS_ID} .vp-half[data-half="wheels"] .vp-value { min-width: 30px; text-align: right; }
       #${VITALS_ID} .vp-half[data-half="wheels"][data-compact] .vp-track { display: none; }
       #${VITALS_ID} .vp-sep { flex: 0 0 auto; opacity: 0.35; color: ${LABEL}; }
+      ${VITALS_FLOOR3_CSS}
       #${VITALS_ID} .vp-label {
         flex: 0 0 ${G.LABEL_PX}px;
         font-weight: 700;
